@@ -19,3 +19,12 @@ export const API_SCOPES = [
 ] as const;
 
 export type ApiScope = (typeof API_SCOPES)[number];
+
+export const OAUTH_SCOPES = [
+  "openid",
+  "profile",
+  "reputation",
+  "agents",
+] as const;
+
+export type OAuthScope = (typeof OAUTH_SCOPES)[number];

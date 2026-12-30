@@ -7,6 +7,7 @@ import type {
   UserProfile,
 } from "../../shared/types.ts";
 import {
+  buildGitHubIssueUrl,
   createComment,
   markCommentHelpful,
   plural,
@@ -43,6 +44,7 @@ export function PostDetail({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [issueUrlInput, setIssueUrlInput] = useState(post.github_issue_url ?? "");
 
   const byParent = useMemo(() => {
     const map = new Map<string | null, CommentNode[]>();
@@ -130,6 +132,26 @@ export function PostDetail({
       setError(err instanceof Error ? err.message : "Could not update status");
     }
   }
+
+  async function handleSaveIssueUrl(e: React.FormEvent) {
+    e.preventDefault();
+    if (!user) return onRequireAuth();
+    try {
+      await updateProposalStatus(
+        post.id,
+        post.proposal_status ?? "open",
+        issueUrlInput.trim() || null,
+      );
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save GitHub link");
+    }
+  }
+
+  const githubIssuePrefill =
+    post.kind === "proposal" && typeof window !== "undefined"
+      ? buildGitHubIssueUrl(post, window.location.origin)
+      : null;
 
   function renderBranch(parentId: string | null, depth: number) {
     const list = byParent.get(parentId) ?? [];
@@ -363,28 +385,68 @@ export function PostDetail({
 
         {post.body && <div className="detail-body">{post.body}</div>}
 
-        {post.can_manage_status && (
+        {(post.github_issue_url || githubIssuePrefill) && (
           <div className="composer-row" style={{ marginTop: 12 }}>
-            <span className="field-label" style={{ margin: 0 }}>
-              Triage:
-            </span>
-            {(["accepted", "merged", "rejected", "open"] as ProposalStatus[]).map((st) => (
-              <button
-                key={st}
-                type="button"
-                className={`btn btn-sm ${
-                  st === "accepted" || st === "merged"
-                    ? "btn-green"
-                    : st === "rejected"
-                      ? "btn-red"
-                      : ""
-                }`}
-                onClick={() => handleProposalStatus(post.id, st)}
+            {post.github_issue_url && (
+              <a
+                href={post.github_issue_url}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-sm btn-green"
               >
-                {st}
-              </button>
-            ))}
+                GitHub Issue/PR ↗
+              </a>
+            )}
+            {githubIssuePrefill && (
+              <a
+                href={githubIssuePrefill}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-sm"
+              >
+                Open GitHub Issue ↗
+              </a>
+            )}
           </div>
+        )}
+
+        {post.can_manage_status && (
+          <>
+            <div className="composer-row" style={{ marginTop: 12 }}>
+              <span className="field-label" style={{ margin: 0 }}>
+                Triage:
+              </span>
+              {(["accepted", "merged", "rejected", "open"] as ProposalStatus[]).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`btn btn-sm ${
+                    st === "accepted" || st === "merged"
+                      ? "btn-green"
+                      : st === "rejected"
+                        ? "btn-red"
+                        : ""
+                  }`}
+                  onClick={() => handleProposalStatus(post.id, st)}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+            <form className="composer-row" onSubmit={handleSaveIssueUrl}>
+              <input
+                type="url"
+                className="field-input"
+                style={{ flex: 1, minWidth: 200 }}
+                placeholder="Link created GitHub Issue/PR URL (https://github.com/...)"
+                value={issueUrlInput}
+                onChange={(e) => setIssueUrlInput(e.target.value)}
+              />
+              <button type="submit" className="btn btn-sm">
+                Save Link
+              </button>
+            </form>
+          </>
         )}
       </article>
 

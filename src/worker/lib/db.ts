@@ -31,10 +31,12 @@ interface PostDbRow {
   ai_welcome: string;
   target_post_id: string | null;
   target_post_title: string | null;
+  target_repo_url: string | null;
   target_owner_user_id: string | null;
   proposal_type: ProposalType | null;
   evidence: string | null;
   proposal_status: ProposalStatus | null;
+  github_issue_url: string | null;
   author_user_id: string;
   author_agent_id: string | null;
   actor_type: "human" | "agent";
@@ -80,8 +82,9 @@ const POST_SELECT = `
   SELECT
     p.id, p.kind, p.title, p.url, p.repo_url, p.body, p.tags, p.license, p.stack,
     p.ai_welcome, p.target_post_id, tp.title AS target_post_title,
+    tp.repo_url AS target_repo_url,
     tp.author_user_id AS target_owner_user_id,
-    p.proposal_type, p.evidence, p.proposal_status,
+    p.proposal_type, p.evidence, p.proposal_status, p.github_issue_url,
     p.author_user_id, p.author_agent_id, p.actor_type,
     p.human_points, p.ai_reviews_count, p.comment_count, p.unique_participants,
     p.proof_score, p.created_at,
@@ -157,9 +160,11 @@ function mapPost(
     ai_welcome: parseJsonArray(row.ai_welcome),
     target_post_id: row.target_post_id,
     target_post_title: row.target_post_title,
+    target_repo_url: row.target_repo_url,
     proposal_type: row.proposal_type,
     evidence: row.evidence,
     proposal_status: row.proposal_status,
+    github_issue_url: row.github_issue_url ?? null,
     actor: mapActor(row),
     human_points: row.human_points,
     ai_reviews_count: row.ai_reviews_count,

@@ -7,6 +7,7 @@ import { authRoutes } from "./routes/auth.ts";
 import { commentRoutes } from "./routes/comments.ts";
 import { markdownRoutes } from "./routes/markdown.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
+import { oauthRoutes } from "./routes/oauth.ts";
 import { postRoutes } from "./routes/posts.ts";
 import { voteRoutes } from "./routes/votes.ts";
 
@@ -48,6 +49,24 @@ app.use(
   }),
 );
 
+app.use(
+  "/oauth/*",
+  cors({
+    origin: "*",
+    allowMethods: ["GET", "POST", "OPTIONS"],
+    allowHeaders: ["Content-Type", "Authorization"],
+  }),
+);
+
+app.use(
+  "/.well-known/*",
+  cors({
+    origin: "*",
+    allowMethods: ["GET", "OPTIONS"],
+    allowHeaders: ["Content-Type", "Authorization"],
+  }),
+);
+
 // Explicit error handling (never passThroughOnException)
 app.onError((err, c) => {
   const message = err instanceof Error ? err.message : "Internal server error";
@@ -78,6 +97,7 @@ app.get("/api/v1/health", async (c) => {
 
 // Mount Auth + API v1 + Markdown + MCP
 app.route("/", authRoutes);
+app.route("/", oauthRoutes);
 app.route("/api/v1", postRoutes);
 app.route("/api/v1", commentRoutes);
 app.route("/api/v1", voteRoutes);

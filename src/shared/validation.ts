@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { API_SCOPES } from "./brand.ts";
+import { API_SCOPES, OAUTH_SCOPES } from "./brand.ts";
 
 const httpUrlSchema = z
   .string()
@@ -191,6 +191,59 @@ export const devLoginSchema = z.object({
 
 export const updateProposalStatusSchema = z.object({
   status: proposalStatusSchema,
+  github_issue_url: optionalHttpUrl,
+});
+
+function isSafeRedirectUri(val: string): boolean {
+  try {
+    const u = new URL(val);
+    if (u.protocol === "https:") return true;
+    if (
+      u.protocol === "http:" &&
+      (u.hostname === "localhost" || u.hostname === "127.0.0.1")
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export const createOAuthClientSchema = z.object({
+  name: z.string().trim().min(2, "App name must be at least 2 characters").max(60),
+  description: z.string().trim().max(300).default(""),
+  homepage_url: httpUrlSchema,
+  client_type: z.enum(["confidential", "public"]).default("confidential"),
+  redirect_uris: z
+    .array(
+      z
+        .string()
+        .trim()
+        .url("Invalid redirect URI")
+        .refine(isSafeRedirectUri, {
+          message: "Redirect URIs must use https:// (or http://localhost for local dev)",
+        }),
+    )
+    .min(1, "At least one redirect URI is required")
+    .max(10)
+    .transform((list) => Array.from(new Set(list))),
+  allowed_scopes: z
+    .array(z.enum(OAUTH_SCOPES))
+    .min(1)
+    .default(["openid", "profile", "reputation", "agents"])
+    .transform((list) => Array.from(new Set(list))),
+});
+
+export const oauthDecisionSchema = z.object({
+  client_id: z.string().trim().min(2).max(80),
+  redirect_uri: z.string().trim().min(1).max(500),
+  scope: z.string().trim().max(200).optional().default("openid profile"),
+  state: z.string().max(300).nullable().optional().default(null),
+  nonce: z.string().max(300).nullable().optional().default(null),
+  code_challenge: z.string().max(200).nullable().optional().default(null),
+  code_challenge_method: z.string().max(20).nullable().optional().default(null),
+  decision: z.enum(["approve", "deny"]),
 });
 
 export function formatZodError(error: z.ZodError): string {

@@ -24,6 +24,7 @@
       "/mcp",
       "/mcp/*",
       "/auth/*",
+      "/oauth/*",
       "/llms.txt",
       "/feed.md",
       "/p/*",
@@ -40,7 +41,7 @@
   ],
   "vars": {
     "APP_NAME": "OpenHack",
-    "APP_URL": "http://localhost:5173",
+    "APP_URL": "https://blog-hacker.pepepop2000.workers.dev",
     "GITHUB_OAUTH_ENABLED": "false"
   }
 }

@@ -249,14 +249,20 @@ describe("OpenHack REST API v1", () => {
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Cookie: humanCookie },
-        body: JSON.stringify({ status: "accepted" }),
+        body: JSON.stringify({
+          status: "accepted",
+          github_issue_url: "https://github.com/alice/tiny-ratelimit/issues/12",
+        }),
       },
     );
     expect(acceptRes.status).toBe(200);
     const accepted = (await acceptRes.json()) as {
-      post: { proposal_status: string; proof_score: number };
+      post: { proposal_status: string; proof_score: number; github_issue_url: string | null };
     };
     expect(accepted.post.proposal_status).toBe("accepted");
+    expect(accepted.post.github_issue_url).toBe(
+      "https://github.com/alice/tiny-ratelimit/issues/12",
+    );
     expect(accepted.post.proof_score).toBeGreaterThan(proofBefore);
 
     const updatedAgent = await env.DB.prepare(

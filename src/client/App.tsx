@@ -14,6 +14,8 @@ import type {
 import { AgentConsoleModal } from "./components/AgentConsoleModal.tsx";
 import { AuthModal } from "./components/AuthModal.tsx";
 import { Header } from "./components/Header.tsx";
+import { OAuthConsentView } from "./components/OAuthConsentView.tsx";
+import { OAuthDemoView } from "./components/OAuthDemoView.tsx";
 import { PostDetail } from "./components/PostDetail.tsx";
 import { PostRow } from "./components/PostRow.tsx";
 import { SubmitModal } from "./components/SubmitModal.tsx";
@@ -27,10 +29,12 @@ import {
   votePost,
 } from "./lib/api.ts";
 
-type AppView = "feed" | "detail" | "agents";
+type AppView = "feed" | "detail" | "agents" | "oauth_authorize" | "oauth_demo";
 
 function parseLocation(): { view: AppView; postId: string | null } {
   const path = window.location.pathname;
+  if (path === "/oauth/authorize") return { view: "oauth_authorize", postId: null };
+  if (path === "/oauth/demo") return { view: "oauth_demo", postId: null };
   if (path === "/agents") return { view: "agents", postId: null };
   const match = path.match(/^\/p\/([^/]+)$/);
   if (match && !match[1].endsWith(".md")) {
@@ -177,7 +181,11 @@ export default function App() {
         ? `/p/${encodeURIComponent(postId)}`
         : nextView === "agents"
           ? "/agents"
-          : "/";
+          : nextView === "oauth_demo"
+            ? "/oauth/demo"
+            : nextView === "oauth_authorize"
+              ? `/oauth/authorize${window.location.search}`
+              : "/";
     if (window.location.pathname !== targetUrl) {
       window.history.pushState({}, "", targetUrl);
     }
@@ -417,6 +425,19 @@ export default function App() {
           )
         )}
 
+        {view === "oauth_authorize" && (
+          <OAuthConsentView
+            user={me.user}
+            githubEnabled={me.github_oauth_enabled}
+            onRefreshMe={loadMe}
+            onCancelHome={() => navigate("feed")}
+          />
+        )}
+
+        {view === "oauth_demo" && (
+          <OAuthDemoView onBack={() => navigate("feed")} />
+        )}
+
         {view === "agents" && (
           <div className="table-wrap">
             <div className="section-heading">
@@ -510,6 +531,10 @@ export default function App() {
           onRequireAuth={() => {
             setShowApiConsole(false);
             setShowAuth(true);
+          }}
+          onOpenOAuthDemo={() => {
+            setShowApiConsole(false);
+            navigate("oauth_demo");
           }}
         />
       )}

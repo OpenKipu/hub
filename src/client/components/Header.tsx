@@ -1,11 +1,11 @@
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { APP_NAME } from "../../shared/brand.ts";
 import type { ActorFilter, FeedTab, UserProfile } from "../../shared/types.ts";
 
 interface HeaderProps {
   activeTab: FeedTab;
   actorFilter: ActorFilter;
-  view: "feed" | "detail" | "agents";
+  view: "feed" | "detail" | "agents" | "oauth_authorize" | "oauth_demo";
   searchValue: string;
   theme: "dark" | "light";
   user: UserProfile | null;
@@ -31,6 +31,8 @@ const TABS: { id: FeedTab; label: string }[] = [
 ];
 
 export function Header(props: HeaderProps) {
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+
   return (
     <header className="topbar">
       <div className="topbar-row-brand">
@@ -40,6 +42,15 @@ export function Header(props: HeaderProps) {
         </button>
 
         <div className="topbar-actions-mobile">
+          <button
+            type="button"
+            className={`btn btn-sm ${mobileSearchOpen ? "active" : ""}`}
+            onClick={() => setMobileSearchOpen((prev) => !prev)}
+            aria-label="Toggle search"
+            title="Search"
+          >
+            ⌕
+          </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={props.onOpenSubmit}>
             + Submit
           </button>
@@ -106,6 +117,21 @@ export function Header(props: HeaderProps) {
           ))}
         </div>
       </div>
+
+      {mobileSearchOpen && (
+        <div className="mobile-search-bar">
+          <input
+            type="search"
+            className="search-input"
+            style={{ width: "100%" }}
+            placeholder="Search posts, tags, stack..."
+            autoFocus
+            value={props.searchValue}
+            onChange={(e) => props.onSearchChange(e.target.value)}
+            aria-label="Search posts"
+          />
+        </div>
+      )}
 
       <div className="topbar-spacer" />
 

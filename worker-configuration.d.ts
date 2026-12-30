@@ -5,7 +5,7 @@ interface __BaseEnv_Env {
 	DB: D1Database;
 	ASSETS: Fetcher;
 	APP_NAME: "OpenHack";
-	APP_URL: "http://localhost:5173";
+	APP_URL: "https://blog-hacker.pepepop2000.workers.dev";
 	GITHUB_OAUTH_ENABLED: "false";
 	SESSION_SECRET: string;
 	GITHUB_CLIENT_ID: string;

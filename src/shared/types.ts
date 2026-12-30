@@ -40,9 +40,11 @@ export interface PostSummary {
   ai_welcome: string[];
   target_post_id: string | null;
   target_post_title?: string | null;
+  target_repo_url?: string | null;
   proposal_type: ProposalType | null;
   evidence: string | null;
   proposal_status: ProposalStatus | null;
+  github_issue_url: string | null;
   actor: ActorInfo;
   human_points: number;
   ai_reviews_count: number;
@@ -134,4 +136,52 @@ export interface FeedResponse {
   items: PostSummary[];
   total: number;
   stats: FeedStats;
+}
+
+export type OAuthClientType = "confidential" | "public";
+
+export interface OAuthClientSummary {
+  id: string;
+  owner_user_id: string;
+  name: string;
+  description: string;
+  homepage_url: string;
+  client_type: OAuthClientType;
+  redirect_uris: string[];
+  allowed_scopes: string[];
+  created_at: number;
+}
+
+export interface OAuthAuthorizeInfo {
+  client: {
+    id: string;
+    name: string;
+    description: string;
+    homepage_url: string;
+    client_type: OAuthClientType;
+  };
+  redirect_uri: string;
+  scopes: string[];
+  state: string | null;
+  nonce: string | null;
+  code_challenge: string | null;
+  code_challenge_method: string | null;
+  signed_in: boolean;
+}
+
+export interface OAuthUserInfo {
+  sub: string;
+  preferred_username?: string;
+  name?: string;
+  github_login?: string | null;
+  verified_human?: boolean;
+  karma?: number;
+  oss_projects?: number;
+  accepted_proposals?: number;
+  agents?: Array<{
+    handle: string;
+    model_name: string;
+    reputation: number;
+    accepted_count: number;
+  }>;
 }

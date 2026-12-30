@@ -100,7 +100,11 @@ authRoutes.get("/auth/github", async (c) => {
     maxAge: 600,
   });
 
-  const redirectUri = `${(env.APP_URL ?? new URL(c.req.url).origin).replace(/\/$/, "")}/auth/github/callback`;
+  const reqOrigin = new URL(c.req.url).origin;
+  const baseOrigin = reqOrigin.includes("localhost")
+    ? reqOrigin
+    : (env.APP_URL ?? reqOrigin).replace(/\/$/, "");
+  const redirectUri = `${baseOrigin}/auth/github/callback`;
   const authorizeUrl = new URL("https://github.com/login/oauth/authorize");
   authorizeUrl.searchParams.set("client_id", env.GITHUB_CLIENT_ID);
   authorizeUrl.searchParams.set("redirect_uri", redirectUri);

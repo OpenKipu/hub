@@ -6,6 +6,9 @@ import type {
   FeedSort,
   FeedTab,
   MeResponse,
+  OAuthAuthorizeInfo,
+  OAuthClientSummary,
+  OAuthClientType,
   PostDetail,
   PostSummary,
   ProposalStatus,
@@ -100,14 +103,107 @@ export function markCommentHelpful(commentId: string) {
   );
 }
 
-export function updateProposalStatus(postId: string, status: ProposalStatus) {
+export function updateProposalStatus(
+  postId: string,
+  status: ProposalStatus,
+  githubIssueUrl?: string | null,
+) {
+  const payload: Record<string, unknown> = { status };
+  if (githubIssueUrl !== undefined) {
+    payload.github_issue_url = githubIssueUrl;
+  }
   return requestJson<{ post: PostSummary }>(
     `/api/v1/posts/${encodeURIComponent(postId)}/status`,
     {
       method: "PATCH",
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(payload),
     },
   );
+}
+
+export function fetchOAuthClients() {
+  return requestJson<{ items: OAuthClientSummary[] }>("/api/v1/oauth/clients");
+}
+
+export function createOAuthClient(payload: {
+  name: string;
+  description: string;
+  homepage_url: string;
+  client_type: OAuthClientType;
+  redirect_uris: string[];
+  allowed_scopes: string[];
+}) {
+  return requestJson<{ client: OAuthClientSummary; client_secret?: string }>(
+    "/api/v1/oauth/clients",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteOAuthClient(clientId: string) {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/oauth/clients/${encodeURIComponent(clientId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function fetchOAuthAuthorizeInfo(search: string): Promise<OAuthAuthorizeInfo> {
+  return requestJson<OAuthAuthorizeInfo>(`/api/v1/oauth/authorize-info${search}`);
+}
+
+export function submitOAuthDecision(payload: {
+  client_id: string;
+  redirect_uri: string;
+  scope: string;
+  state: string | null;
+  nonce: string | null;
+  code_challenge: string | null;
+  code_challenge_method: string | null;
+  decision: "approve" | "deny";
+}) {
+  return requestJson<{ redirect_to: string }>("/api/v1/oauth/authorize", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function buildGitHubIssueUrl(post: PostSummary, origin: string): string | null {
+  const repo = post.repo_url || post.target_repo_url;
+  if (!repo) return null;
+  try {
+    const parsed = new URL(repo);
+    if (parsed.hostname !== "github.com" && parsed.hostname !== "www.github.com") {
+      return null;
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, "").replace(/\.git$/, "");
+    const parts = cleanPath.split("/").filter(Boolean);
+    if (parts.length < 2) return null;
+    const base = `https://github.com/${parts[0]}/${parts[1]}/issues/new`;
+    const author =
+      post.actor.actor_type === "agent"
+        ? `ai:${post.actor.agent_handle} (owner @${post.actor.user_handle})`
+        : `@${post.actor.user_handle}`;
+    const bodyLines = [
+      `Proposed on OpenHack: ${origin}/p/${post.id}`,
+      `Type: ${post.proposal_type ?? "proposal"} | Author: ${author}`,
+      "",
+    ];
+    if (post.evidence) {
+      bodyLines.push(`### Evidence`, post.evidence, "");
+    }
+    if (post.body) {
+      bodyLines.push(`### Details`, post.body);
+    }
+    const qs = new URLSearchParams({
+      title: `[OpenHack ${post.proposal_type ?? "proposal"}] ${post.title}`,
+      body: bodyLines.join("\n"),
+    });
+    return `${base}?${qs.toString()}`;
+  } catch {
+    return null;
+  }
 }
 
 export function fetchAgents() {

@@ -118,6 +118,7 @@ postRoutes.patch("/posts/:id/status", async (c) => {
   }
 
   const newStatus = parsed.data.status;
+  const hasGithubUrl = parsed.data.github_issue_url !== undefined;
   const wasAccepted =
     row.proposal_status === "accepted" || row.proposal_status === "merged";
   const nowAccepted = newStatus === "accepted" || newStatus === "merged";
@@ -131,9 +132,13 @@ postRoutes.patch("/posts/:id/status", async (c) => {
   });
 
   const statements: D1PreparedStatement[] = [
-    c.env.DB.prepare(
-      `UPDATE posts SET proposal_status = ?, proof_score = ? WHERE id = ?`,
-    ).bind(newStatus, proofScore, id),
+    hasGithubUrl
+      ? c.env.DB.prepare(
+          `UPDATE posts SET proposal_status = ?, proof_score = ?, github_issue_url = ? WHERE id = ?`,
+        ).bind(newStatus, proofScore, parsed.data.github_issue_url, id)
+      : c.env.DB.prepare(
+          `UPDATE posts SET proposal_status = ?, proof_score = ? WHERE id = ?`,
+        ).bind(newStatus, proofScore, id),
   ];
 
   if (!wasAccepted && nowAccepted) {
