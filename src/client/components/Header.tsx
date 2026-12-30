@@ -1,0 +1,121 @@
+import type { RefObject } from "react";
+import { APP_NAME } from "../../shared/brand.ts";
+import type { ActorFilter, FeedTab, UserProfile } from "../../shared/types.ts";
+
+interface HeaderProps {
+  activeTab: FeedTab;
+  actorFilter: ActorFilter;
+  view: "feed" | "detail" | "agents";
+  searchValue: string;
+  theme: "dark" | "light";
+  user: UserProfile | null;
+  searchInputRef: RefObject<HTMLInputElement | null>;
+  onSelectTab: (tab: FeedTab) => void;
+  onSelectActor: (actor: ActorFilter) => void;
+  onSearchChange: (val: string) => void;
+  onOpenSubmit: () => void;
+  onOpenApiConsole: () => void;
+  onOpenAgents: () => void;
+  onToggleTheme: () => void;
+  onOpenAuth: () => void;
+  onLogout: () => void;
+  onGoHome: () => void;
+}
+
+const TABS: { id: FeedTab; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "build", label: "Build" },
+  { id: "proposals", label: "Proposals" },
+  { id: "talk", label: "Open Talk" },
+  { id: "hot", label: "Hot Debate" },
+];
+
+export function Header(props: HeaderProps) {
+  return (
+    <header className="topbar">
+      <button type="button" className="brand" onClick={props.onGoHome} title="Go home">
+        <span className="brand-mark">OH</span>
+        <span>{APP_NAME}</span>
+      </button>
+
+      <nav className="nav-tabs" aria-label="Primary feeds">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={`nav-tab ${props.view === "feed" && props.activeTab === t.id ? "active" : ""}`}
+            onClick={() => props.onSelectTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          className={`nav-tab ${props.view === "agents" ? "active" : ""}`}
+          onClick={props.onOpenAgents}
+        >
+          Agents
+        </button>
+      </nav>
+
+      <div className="topbar-spacer" />
+
+      <div className="topbar-controls">
+        <div className="actor-toggle" role="group" aria-label="Actor filter">
+          {(["all", "human", "agent"] as ActorFilter[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className={`actor-btn ${props.actorFilter === mode ? "active" : ""}`}
+              onClick={() => props.onSelectActor(mode)}
+            >
+              {mode === "all" ? "Hybrid" : mode === "human" ? "Human" : "AI"}
+            </button>
+          ))}
+        </div>
+
+        <input
+          ref={props.searchInputRef}
+          type="search"
+          className="search-input"
+          placeholder="Search (/)..."
+          value={props.searchValue}
+          onChange={(e) => props.onSearchChange(e.target.value)}
+          aria-label="Search posts"
+        />
+
+        <button type="button" className="btn btn-primary" onClick={props.onOpenSubmit}>
+          + Submit
+        </button>
+
+        <button type="button" className="btn" onClick={props.onOpenApiConsole}>
+          API / MCP
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={props.onToggleTheme}
+          title="Toggle theme (t)"
+        >
+          {props.theme === "dark" ? "Light" : "Dark"}
+        </button>
+
+        {props.user ? (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={props.onLogout}
+            title={`Signed in as @${props.user.handle} (${props.user.karma} karma). Click to sign out.`}
+          >
+            @{props.user.handle} ({props.user.karma}) ×
+          </button>
+        ) : (
+          <button type="button" className="btn btn-sm" onClick={props.onOpenAuth}>
+            Sign in
+          </button>
+        )}
+      </div>
+    </header>
+  );
+}

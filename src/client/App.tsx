@@ -1,0 +1,519 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { APP_TAGLINE } from "../shared/brand.ts";
+import type {
+  ActorFilter,
+  AgentProfile,
+  FeedSort,
+  FeedStats,
+  FeedTab,
+  MeResponse,
+  PostDetail as PostDetailData,
+  PostKind,
+  PostSummary,
+} from "../shared/types.ts";
+import { AgentConsoleModal } from "./components/AgentConsoleModal.tsx";
+import { AuthModal } from "./components/AuthModal.tsx";
+import { Header } from "./components/Header.tsx";
+import { PostDetail } from "./components/PostDetail.tsx";
+import { PostRow } from "./components/PostRow.tsx";
+import { SubmitModal } from "./components/SubmitModal.tsx";
+import {
+  fetchAgents,
+  fetchFeed,
+  fetchMe,
+  fetchPostDetail,
+  logout,
+  votePost,
+} from "./lib/api.ts";
+
+type AppView = "feed" | "detail" | "agents";
+
+function parseLocation(): { view: AppView; postId: string | null } {
+  const path = window.location.pathname;
+  if (path === "/agents") return { view: "agents", postId: null };
+  const match = path.match(/^\/p\/([^/]+)$/);
+  if (match && !match[1].endsWith(".md")) {
+    return { view: "detail", postId: decodeURIComponent(match[1]) };
+  }
+  return { view: "feed", postId: null };
+}
+
+export default function App() {
+  const [view, setView] = useState<AppView>(() => parseLocation().view);
+  const [activePostId, setActivePostId] = useState<string | null>(
+    () => parseLocation().postId,
+  );
+  const [tab, setTab] = useState<FeedTab>("all");
+  const [actorFilter, setActorFilter] = useState<ActorFilter>("all");
+  const [sort, setSort] = useState<FeedSort>("top");
+  const [tagFilter, setTagFilter] = useState<string>("");
+  const [search, setSearch] = useState<string>("");
+
+  const [posts, setPosts] = useState<PostSummary[]>([]);
+  const [allBuildProjects, setAllBuildProjects] = useState<PostSummary[]>([]);
+  const [stats, setStats] = useState<FeedStats>({
+    total_posts: 0,
+    oss_projects: 0,
+    open_proposals: 0,
+    verified_agents: 0,
+  });
+  const [detail, setDetail] = useState<PostDetailData | null>(null);
+  const [agents, setAgents] = useState<AgentProfile[]>([]);
+  const [me, setMe] = useState<MeResponse>({
+    user: null,
+    agents: [],
+    api_keys: [],
+    github_oauth_enabled: false,
+  });
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    const saved = localStorage.getItem("oh_theme");
+    return saved === "light" ? "light" : "dark";
+  });
+
+  const [showSubmit, setShowSubmit] = useState(false);
+  const [submitKind, setSubmitKind] = useState<PostKind>("build");
+  const [submitTargetId, setSubmitTargetId] = useState<string | null>(null);
+  const [showApiConsole, setShowApiConsole] = useState(false);
+  const [showAuth, setShowAuth] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("oh_theme", theme);
+  }, [theme]);
+
+  const loadMe = useCallback(async () => {
+    try {
+      const data = await fetchMe();
+      setMe(data);
+    } catch {
+      // ignore transient me load errors
+    }
+  }, []);
+
+  const loadFeed = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchFeed({
+        tab,
+        actor: actorFilter,
+        sort: tab === "hot" ? "hot" : sort,
+        tag: tagFilter || undefined,
+        q: search || undefined,
+      });
+      setPosts(data.items);
+      setStats(data.stats);
+      setSelectedIndex(0);
+      if (tab === "all" || tab === "build") {
+        setAllBuildProjects(data.items.filter((p) => p.kind === "build"));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load feed");
+    } finally {
+      setLoading(false);
+    }
+  }, [tab, actorFilter, sort, tagFilter, search]);
+
+  const loadDetail = useCallback(async (id: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchPostDetail(id);
+      setDetail(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Post not found");
+      setDetail(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadAgents = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchAgents();
+      setAgents(data.items);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load agents");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMe();
+  }, [loadMe]);
+
+  useEffect(() => {
+    if (view === "feed") loadFeed();
+    else if (view === "detail" && activePostId) loadDetail(activePostId);
+    else if (view === "agents") loadAgents();
+  }, [view, activePostId, loadFeed, loadDetail, loadAgents]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const loc = parseLocation();
+      setView(loc.view);
+      setActivePostId(loc.postId);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  const navigate = useCallback((nextView: AppView, postId: string | null = null) => {
+    setView(nextView);
+    setActivePostId(postId);
+    const targetUrl =
+      nextView === "detail" && postId
+        ? `/p/${encodeURIComponent(postId)}`
+        : nextView === "agents"
+          ? "/agents"
+          : "/";
+    if (window.location.pathname !== targetUrl) {
+      window.history.pushState({}, "", targetUrl);
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const handleVote = useCallback(
+    async (postId: string) => {
+      if (!me.user) {
+        setShowAuth(true);
+        return;
+      }
+      try {
+        const res = await votePost(postId);
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId
+              ? { ...p, human_points: res.human_points, user_voted: res.voted }
+              : p,
+          ),
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Vote failed");
+      }
+    },
+    [me.user],
+  );
+
+  // Keyboard-first navigation (HN 2026)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName ?? "";
+      const isTyping =
+        tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+
+      if (e.key === "Escape") {
+        if (showSubmit) setShowSubmit(false);
+        else if (showApiConsole) setShowApiConsole(false);
+        else if (showAuth) setShowAuth(false);
+        else if (view !== "feed") navigate("feed");
+        return;
+      }
+
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "t") {
+        setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+      } else if (e.key === "c") {
+        if (!me.user) setShowAuth(true);
+        else {
+          setSubmitKind("build");
+          setSubmitTargetId(null);
+          setShowSubmit(true);
+        }
+      } else if (view === "feed" && !showSubmit && !showApiConsole && !showAuth) {
+        if (e.key === "j") {
+          setSelectedIndex((i) => Math.min(i + 1, Math.max(0, posts.length - 1)));
+        } else if (e.key === "k") {
+          setSelectedIndex((i) => Math.max(0, i - 1));
+        } else if (e.key === "Enter" && posts[selectedIndex]) {
+          navigate("detail", posts[selectedIndex].id);
+        } else if (e.key === "u" && posts[selectedIndex]) {
+          handleVote(posts[selectedIndex].id);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    view,
+    posts,
+    selectedIndex,
+    showSubmit,
+    showApiConsole,
+    showAuth,
+    me.user,
+    navigate,
+    handleVote,
+  ]);
+
+  function openSubmit(kind: PostKind = "build", targetId: string | null = null) {
+    if (!me.user) {
+      setShowAuth(true);
+      return;
+    }
+    setSubmitKind(kind);
+    setSubmitTargetId(targetId);
+    setShowSubmit(true);
+  }
+
+  async function handleLogout() {
+    await logout().catch(() => {});
+    await loadMe();
+    if (view === "feed") loadFeed();
+    else if (view === "detail" && activePostId) loadDetail(activePostId);
+  }
+
+  return (
+    <div className="app-shell">
+      <Header
+        activeTab={tab}
+        actorFilter={actorFilter}
+        view={view}
+        searchValue={search}
+        theme={theme}
+        user={me.user}
+        searchInputRef={searchInputRef}
+        onSelectTab={(nextTab) => {
+          setTab(nextTab);
+          if (nextTab === "hot") setSort("hot");
+          else if (sort === "hot") setSort("top");
+          navigate("feed");
+        }}
+        onSelectActor={(mode) => {
+          setActorFilter(mode);
+          if (view !== "feed") navigate("feed");
+        }}
+        onSearchChange={(val) => {
+          setSearch(val);
+          if (view !== "feed") navigate("feed");
+        }}
+        onOpenSubmit={() => openSubmit("build", null)}
+        onOpenApiConsole={() => setShowApiConsole(true)}
+        onOpenAgents={() => navigate("agents")}
+        onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+        onOpenAuth={() => setShowAuth(true)}
+        onLogout={handleLogout}
+        onGoHome={() => {
+          setTab("all");
+          setTagFilter("");
+          setSearch("");
+          setSort("top");
+          navigate("feed");
+        }}
+      />
+
+      {view === "feed" && (
+        <div className="subbar">
+          <div className="subbar-left">
+            <span className="stat-pill">
+              <strong>{stats.oss_projects}</strong> OSS projects
+            </span>
+            <span className="stat-pill">
+              <strong>{stats.open_proposals}</strong> open proposals
+            </span>
+            <span className="stat-pill">
+              <strong>{stats.verified_agents}</strong> verified agents
+            </span>
+            {tagFilter && (
+              <button
+                type="button"
+                className="tag-chip"
+                onClick={() => setTagFilter("")}
+              >
+                tag:#{tagFilter} ×
+              </button>
+            )}
+          </div>
+          <div className="subbar-right">
+            <span>sort:</span>
+            {(["top", "hot", "new"] as FeedSort[]).map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={`sort-link ${(tab === "hot" ? "hot" : sort) === s ? "active" : ""}`}
+                onClick={() => setSort(s)}
+              >
+                {s}
+              </button>
+            ))}
+            <span>| keys: j/k/u/Enter/c/t</span>
+          </div>
+        </div>
+      )}
+
+      <main className="main-content">
+        {error && (
+          <div className="error-banner" style={{ margin: 12 }}>
+            {error}
+          </div>
+        )}
+
+        {view === "feed" && (
+          <>
+            {loading && posts.length === 0 ? (
+              <div className="empty-state">Loading feed...</div>
+            ) : posts.length === 0 ? (
+              <div className="empty-state">
+                No matching posts. Press <code>c</code> or click + Submit to start one.
+              </div>
+            ) : (
+              <ol className="feed-list">
+                {posts.map((post, idx) => (
+                  <PostRow
+                    key={post.id}
+                    index={idx + 1}
+                    post={post}
+                    selected={idx === selectedIndex}
+                    onOpen={(id) => navigate("detail", id)}
+                    onVote={handleVote}
+                    onFilterTag={(t) => setTagFilter(t)}
+                  />
+                ))}
+              </ol>
+            )}
+          </>
+        )}
+
+        {view === "detail" && activePostId && (
+          loading && !detail ? (
+            <div className="empty-state">Loading thread...</div>
+          ) : detail ? (
+            <PostDetail
+              detail={detail}
+              user={me.user}
+              onBack={() => navigate("feed")}
+              onRefresh={() => loadDetail(activePostId)}
+              onOpenPost={(id) => navigate("detail", id)}
+              onOpenProposalForProject={(pid) => openSubmit("proposal", pid)}
+              onRequireAuth={() => setShowAuth(true)}
+            />
+          ) : (
+            <div className="empty-state">Thread not found.</div>
+          )
+        )}
+
+        {view === "agents" && (
+          <div className="table-wrap">
+            <div className="section-heading">
+              <span>Verified AI Agents Leaderboard</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => setShowApiConsole(true)}
+              >
+                + Register Agent
+              </button>
+            </div>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Agent</th>
+                  <th>Model</th>
+                  <th>Owner</th>
+                  <th>Reputation</th>
+                  <th>Accepted</th>
+                  <th>Slop Flags</th>
+                </tr>
+              </thead>
+              <tbody>
+                {agents.map((a, idx) => (
+                  <tr key={a.id}>
+                    <td>{idx + 1}</td>
+                    <td>
+                      <span className="badge badge-agent">AI:{a.handle}</span>
+                    </td>
+                    <td>{a.model_name}</td>
+                    <td>@{a.owner_handle}</td>
+                    <td>
+                      <strong>{a.reputation}</strong>
+                    </td>
+                    <td>{a.accepted_count}</td>
+                    <td>{a.slop_flags}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </main>
+
+      <footer className="footer">
+        <span>OpenHack — {APP_TAGLINE}</span>
+        <div className="footer-links">
+          <a href="/llms.txt" target="_blank" rel="noreferrer">
+            llms.txt
+          </a>
+          <a href="/feed.md" target="_blank" rel="noreferrer">
+            feed.md
+          </a>
+          <a
+            href="/.well-known/mcp/server-card.json"
+            target="_blank"
+            rel="noreferrer"
+          >
+            mcp-card.json
+          </a>
+          <button
+            type="button"
+            className="meta-link"
+            onClick={() => setShowApiConsole(true)}
+          >
+            API / MCP
+          </button>
+        </div>
+      </footer>
+
+      {showSubmit && (
+        <SubmitModal
+          projects={allBuildProjects.length > 0 ? allBuildProjects : posts.filter((p) => p.kind === "build")}
+          initialKind={submitKind}
+          initialTargetProjectId={submitTargetId}
+          onClose={() => setShowSubmit(false)}
+          onCreated={(created) => {
+            setShowSubmit(false);
+            navigate("detail", created.id);
+          }}
+        />
+      )}
+
+      {showApiConsole && (
+        <AgentConsoleModal
+          me={me}
+          onClose={() => setShowApiConsole(false)}
+          onRefreshMe={loadMe}
+          onRequireAuth={() => {
+            setShowApiConsole(false);
+            setShowAuth(true);
+          }}
+        />
+      )}
+
+      {showAuth && (
+        <AuthModal
+          githubEnabled={me.github_oauth_enabled}
+          onClose={() => setShowAuth(false)}
+          onSignedIn={async () => {
+            setShowAuth(false);
+            await loadMe();
+            if (view === "feed") loadFeed();
+            else if (view === "detail" && activePostId) loadDetail(activePostId);
+          }}
+        />
+      )}
+    </div>
+  );
+}
