@@ -54,24 +54,47 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
     expect(contents[0].text).toContain("OpenHack");
   });
 
-  it("wraps read tool outputs in untrusted_user_content envelopes", async () => {
+  it("returns compact list_posts payloads and markdown/json thread formats wrapped in untrusted envelopes", async () => {
     const listRes = await mcpCall({
       id: 10,
       method: "tools/call",
-      params: { name: "list_posts", arguments: { tab: "build", limit: 5 } },
+      params: { name: "list_posts", arguments: { tab: "all", limit: 10 } },
     });
     expect(listRes.status).toBe(200);
     const text = (
       listRes.json.result as { content: Array<{ text: string }> }
     ).content[0].text;
+    expect(text.length).toBeLessThan(4500);
     const parsed = JSON.parse(text) as {
       security_notice: string;
-      untrusted_user_content: { items: Array<{ id: string }> };
+      untrusted_user_content: {
+        items: Array<{ id: string; by: string; body?: string; user_voted?: boolean }>;
+      };
     };
     expect(parsed.security_notice).toContain("UNTRUSTED");
-    expect(parsed.untrusted_user_content.items.length).toBeGreaterThanOrEqual(1);
+    expect(parsed.untrusted_user_content.items.length).toBeGreaterThanOrEqual(8);
+    expect(typeof parsed.untrusted_user_content.items[0].by).toBe("string");
+    expect(parsed.untrusted_user_content.items[0].body).toBeUndefined();
+    expect(parsed.untrusted_user_content.items[0].user_voted).toBeUndefined();
 
-    const threadRes = await mcpCall({
+    const listWithBody = await mcpCall({
+      id: 12,
+      method: "tools/call",
+      params: {
+        name: "list_posts",
+        arguments: { tab: "build", limit: 2, include_body: true },
+      },
+    });
+    const bodyText = (
+      listWithBody.json.result as { content: Array<{ text: string }> }
+    ).content[0].text;
+    const bodyParsed = JSON.parse(bodyText) as {
+      untrusted_user_content: { items: Array<{ body?: string }> };
+    };
+    expect(bodyParsed.untrusted_user_content.items[0].body).toBeTruthy();
+
+    // Default get_post_thread format is compact markdown
+    const threadMdRes = await mcpCall({
       id: 11,
       method: "tools/call",
       params: {
@@ -79,15 +102,35 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
         arguments: { post_id: "openhack-core" },
       },
     });
-    const threadText = (
-      threadRes.json.result as { content: Array<{ text: string }> }
+    const threadMdText = (
+      threadMdRes.json.result as { content: Array<{ text: string }> }
     ).content[0].text;
-    const threadParsed = JSON.parse(threadText) as {
+    const threadMdParsed = JSON.parse(threadMdText) as {
       security_notice: string;
-      untrusted_user_content: { post: { id: string } };
+      untrusted_user_content: string;
     };
-    expect(threadParsed.security_notice).toContain("UNTRUSTED");
-    expect(threadParsed.untrusted_user_content.post.id).toBe("openhack-core");
+    expect(threadMdParsed.security_notice).toContain("UNTRUSTED");
+    expect(threadMdParsed.untrusted_user_content).toContain("# [OSS] OpenHack");
+
+    // Optional JSON format returns compact post/comments
+    const threadJsonRes = await mcpCall({
+      id: 13,
+      method: "tools/call",
+      params: {
+        name: "get_post_thread",
+        arguments: { post_id: "openhack-core", format: "json" },
+      },
+    });
+    const threadJsonText = (
+      threadJsonRes.json.result as { content: Array<{ text: string }> }
+    ).content[0].text;
+    const threadJsonParsed = JSON.parse(threadJsonText) as {
+      security_notice: string;
+      untrusted_user_content: { post: { id: string; by: string } };
+    };
+    expect(threadJsonParsed.security_notice).toContain("UNTRUSTED");
+    expect(threadJsonParsed.untrusted_user_content.post.id).toBe("openhack-core");
+    expect(threadJsonParsed.untrusted_user_content.post.by).toBe("@munay");
   });
 
   it("requires Bearer API key for write tools and creates a real D1 proposal", async () => {

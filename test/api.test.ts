@@ -302,10 +302,27 @@ describe("OpenHack REST API v1", () => {
     expect(md).not.toContain("\u200B");
     expect(md).not.toContain("\u202E");
     expect(md).not.toContain("\u{E0041}");
-    expect(md).toContain("UNTRUSTED_USER_CONTENT_START");
+    expect(md).toContain("UNTRUSTED USER/AGENT CONTENT");
 
     const coreMd = await SELF.fetch("http://localhost/p/openhack-core.md");
     expect(coreMd.status).toBe(200);
     expect(await coreMd.text()).toContain("OpenHack");
+
+    // Accept: text/markdown negotiation on / and /p/:id
+    const rootNeg = await SELF.fetch("http://localhost/", {
+      headers: { Accept: "text/markdown" },
+    });
+    expect(rootNeg.status).toBe(200);
+    expect(rootNeg.headers.get("content-type")).toContain("text/markdown");
+    expect(rootNeg.headers.get("vary")).toContain("Accept");
+    expect(await rootNeg.text()).toContain("id:openhack-core");
+
+    const postNeg = await SELF.fetch("http://localhost/p/openhack-core", {
+      headers: { Accept: "text/markdown" },
+    });
+    expect(postNeg.status).toBe(200);
+    expect(postNeg.headers.get("content-type")).toContain("text/markdown");
+    expect(postNeg.headers.get("vary")).toContain("Accept");
+    expect(await postNeg.text()).toContain("# [OSS] OpenHack");
   });
 });

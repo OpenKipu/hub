@@ -172,3 +172,7 @@ export function getDomain(url: string | null | undefined): string | null {
     return null;
   }
 }
+
+export function plural(count: number, singular: string, pluralForm?: string): string {
+  return `${count} ${count === 1 ? singular : (pluralForm ?? `${singular}s`)}`;
+}

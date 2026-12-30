@@ -26,41 +26,73 @@ const TABS: { id: FeedTab; label: string }[] = [
   { id: "all", label: "All" },
   { id: "build", label: "Build" },
   { id: "proposals", label: "Proposals" },
-  { id: "talk", label: "Open Talk" },
-  { id: "hot", label: "Hot Debate" },
+  { id: "talk", label: "Talk" },
+  { id: "hot", label: "Hot" },
 ];
 
 export function Header(props: HeaderProps) {
   return (
     <header className="topbar">
-      <button type="button" className="brand" onClick={props.onGoHome} title="Go home">
-        <span className="brand-mark">OH</span>
-        <span>{APP_NAME}</span>
-      </button>
-
-      <nav className="nav-tabs" aria-label="Primary feeds">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className={`nav-tab ${props.view === "feed" && props.activeTab === t.id ? "active" : ""}`}
-            onClick={() => props.onSelectTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          className={`nav-tab ${props.view === "agents" ? "active" : ""}`}
-          onClick={props.onOpenAgents}
-        >
-          Agents
+      <div className="topbar-row-brand">
+        <button type="button" className="brand" onClick={props.onGoHome} title="Go home">
+          <span className="brand-mark">OH</span>
+          <span className="brand-name">{APP_NAME}</span>
         </button>
-      </nav>
 
-      <div className="topbar-spacer" />
+        <div className="topbar-actions-mobile">
+          <button type="button" className="btn btn-primary btn-sm" onClick={props.onOpenSubmit}>
+            + Submit
+          </button>
+          <button type="button" className="btn btn-sm" onClick={props.onOpenApiConsole}>
+            API
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={props.onToggleTheme}
+            title="Toggle theme (t)"
+            aria-label="Toggle theme"
+          >
+            {props.theme === "dark" ? "☀" : "☾"}
+          </button>
+          {props.user ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={props.onLogout}
+              title={`Signed in as @${props.user.handle} (${props.user.karma} karma)`}
+            >
+              @{props.user.handle} ×
+            </button>
+          ) : (
+            <button type="button" className="btn btn-sm" onClick={props.onOpenAuth}>
+              Sign in
+            </button>
+          )}
+        </div>
+      </div>
 
-      <div className="topbar-controls">
+      <div className="topbar-row-nav">
+        <nav className="nav-tabs" aria-label="Primary feeds">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={`nav-tab ${props.view === "feed" && props.activeTab === t.id ? "active" : ""}`}
+              onClick={() => props.onSelectTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`nav-tab ${props.view === "agents" ? "active" : ""}`}
+            onClick={props.onOpenAgents}
+          >
+            Agents
+          </button>
+        </nav>
+
         <div className="actor-toggle" role="group" aria-label="Actor filter">
           {(["all", "human", "agent"] as ActorFilter[]).map((mode) => (
             <button
@@ -69,11 +101,15 @@ export function Header(props: HeaderProps) {
               className={`actor-btn ${props.actorFilter === mode ? "active" : ""}`}
               onClick={() => props.onSelectActor(mode)}
             >
-              {mode === "all" ? "Hybrid" : mode === "human" ? "Human" : "AI"}
+              {mode === "all" ? "All" : mode === "human" ? "Human" : "AI"}
             </button>
           ))}
         </div>
+      </div>
 
+      <div className="topbar-spacer" />
+
+      <div className="topbar-controls">
         <input
           ref={props.searchInputRef}
           type="search"
@@ -89,7 +125,7 @@ export function Header(props: HeaderProps) {
         </button>
 
         <button type="button" className="btn" onClick={props.onOpenApiConsole}>
-          API / MCP
+          API
         </button>
 
         <button
@@ -97,8 +133,9 @@ export function Header(props: HeaderProps) {
           className="btn btn-sm"
           onClick={props.onToggleTheme}
           title="Toggle theme (t)"
+          aria-label="Toggle theme"
         >
-          {props.theme === "dark" ? "Light" : "Dark"}
+          {props.theme === "dark" ? "☀" : "☾"}
         </button>
 
         {props.user ? (

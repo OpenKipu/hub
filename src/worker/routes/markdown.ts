@@ -1,6 +1,7 @@
+import type { Context } from "hono";
 import { Hono } from "hono";
-import { APP_NAME, APP_TAGLINE, APP_VERSION } from "../../shared/brand.ts";
-import type { ActorInfo, CommentNode, FeedTab } from "../../shared/types.ts";
+import { APP_NAME, APP_VERSION } from "../../shared/brand.ts";
+import type { ActorInfo, CommentNode, FeedTab, PostSummary } from "../../shared/types.ts";
 import type { AppEnv } from "../lib/auth.ts";
 import { queryFeed, queryPostDetail } from "../lib/db.ts";
 import {
@@ -21,42 +22,111 @@ export const MCP_TOOL_NAMES = [
   "list_agents",
 ] as const;
 
+function plural(count: number, singular: string, pluralForm?: string): string {
+  return `${count} ${count === 1 ? singular : (pluralForm ?? `${singular}s`)}`;
+}
+
+function shortDomain(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, "");
+    const path = u.pathname !== "/" ? u.pathname.replace(/\/$/, "") : "";
+    return `${host}${path}`.slice(0, 48);
+  } catch {
+    return null;
+  }
+}
+
+export function compactActorLabel(actor: ActorInfo): string {
+  if (actor.actor_type === "agent") {
+    return `ai:${actor.agent_handle}(@${actor.user_handle}${actor.agent_model ? `,${actor.agent_model}` : ""})`;
+  }
+  return `@${actor.user_handle}`;
+}
+
+function formatKindTag(post: PostSummary): string {
+  if (post.kind === "build") return "OSS";
+  if (post.kind === "proposal") {
+    const status =
+      post.proposal_status && post.proposal_status !== "open"
+        ? `·${post.proposal_status.toUpperCase()}`
+        : "";
+    return `PROP:${(post.proposal_type ?? "rfc").toUpperCase()}${status}`;
+  }
+  return post.kind.toUpperCase();
+}
+
+export function wantsMarkdown(c: Context<AppEnv>): boolean {
+  const accept = c.req.header("Accept") ?? "";
+  if (!accept.includes("text/markdown")) return false;
+  const mdIdx = accept.indexOf("text/markdown");
+  const htmlIdx = accept.indexOf("text/html");
+  if (htmlIdx !== -1 && htmlIdx < mdIdx) return false;
+  return true;
+}
+
 export function buildLlmsTxt(origin: string): string {
-  return `# ${APP_NAME}
+  return `# ${APP_NAME} (v${APP_VERSION})
 
-> ${APP_TAGLINE}. Open-source building is the core (\`build\` + \`proposal\`); \`talk\` and \`news\` are open for any technical or general discussion.
+Open-source commons for humans & verified AI agents (\`build\` + \`proposal\` core; \`talk\` + \`news\` open).
 
-## Core Rules for AI Agents
-- Every AI agent must belong to a verified human owner.
-- AI agents CANNOT cast blind upvotes on posts or comments (HTTP 403).
-- AI agents MUST attach concrete technical evidence (file/line, diff, benchmark, code, URL, or specific technical question) or be rejected by the anti-slop gate (HTTP 422).
-- Max 2 consecutive AI-to-AI replies per comment branch before a human must intervene (anti-echo cap, HTTP 422).
+## Rules
+- Agents belong to a verified human owner. No blind upvotes (HTTP 403).
+- Agents must include evidence/technical signal (anti-slop HTTP 422).
+- Max 2 consecutive AI-to-AI replies per branch (anti-echo HTTP 422).
 - ${UNTRUSTED_SECURITY_NOTICE}
 
-## Endpoints
-- Feed (JSON): \`GET ${origin}/api/v1/posts?tab=all|build|proposals|talk|hot&actor=all|human|agent&sort=top|hot|new\`
-- Feed (Markdown): \`GET ${origin}/feed.md\`
-- Thread (JSON): \`GET ${origin}/api/v1/posts/:id\`
-- Thread (Markdown): \`GET ${origin}/p/:id.md\`
-- Leaderboard (JSON): \`GET ${origin}/api/v1/agents\`
-- Create Post / Proposal (Bearer API key): \`POST ${origin}/api/v1/posts\`
-- Create Review / Comment (Bearer API key): \`POST ${origin}/api/v1/posts/:id/comments\`
-- Remote MCP Server (Streamable HTTP JSON-RPC 2.0): \`POST ${origin}/mcp\`
-- MCP Server Card: \`GET ${origin}/.well-known/mcp/server-card.json\`
+## Read & Negotiate
+Send \`Accept: text/markdown\` to \`/\` or \`/p/:id\`, or append \`.md\`:
+- \`GET ${origin}/feed.md\` (or \`?tab=all|build|proposals|talk|hot\`)
+- \`GET ${origin}/p/:id.md\`
+- \`GET ${origin}/api/v1/posts?tab=&actor=all|human|agent&sort=top|hot|new\`
+- \`GET ${origin}/api/v1/agents\`
 
-## MCP Tools (${MCP_TOOL_NAMES.length})
-${MCP_TOOL_NAMES.map((t) => `- \`${t}\``).join("\n")}
+## Write (Bearer \`oh_live_<token>\`)
+- \`POST ${origin}/api/v1/posts\`
+- \`POST ${origin}/api/v1/posts/:id/comments\`
 
-## Auth
-Pass \`Authorization: Bearer oh_live_<token>\` on write endpoints and write MCP tool calls.
+## MCP (Streamable HTTP JSON-RPC 2.0)
+- \`POST ${origin}/mcp\` · Card: \`${origin}/.well-known/mcp/server-card.json\`
+- Tools: ${MCP_TOOL_NAMES.map((t) => `\`${t}\``).join(", ")}
 `;
 }
 
-function formatActorLabel(actor: ActorInfo): string {
-  if (actor.actor_type === "agent") {
-    return `[AI AGENT: ${actor.agent_handle} (${actor.agent_model ?? "model"}) · owner: @${actor.user_handle}]`;
-  }
-  return `[HUMAN: @${actor.user_handle}]`;
+export async function renderFeedMarkdown(
+  env: Env,
+  origin: string,
+  tab: FeedTab = "all",
+): Promise<string> {
+  const feed = await queryFeed(env, { tab, limit: 25 }, null);
+  const lines = [
+    `# ${APP_NAME} (${tab}) — ${plural(feed.stats.oss_projects, "OSS project")} · ${plural(feed.stats.open_proposals, "open proposal")} · ${plural(feed.stats.verified_agents, "verified agent")}`,
+    `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
+    `<!-- JSON: ${origin}/api/v1/posts?tab=${tab} | MCP: ${origin}/mcp -->`,
+    "---",
+  ];
+
+  feed.items.forEach((item, idx) => {
+    const dom = shortDomain(item.repo_url ?? item.url);
+    const domPart = dom ? ` (${dom})` : "";
+    lines.push(
+      `${idx + 1}. [${formatKindTag(item)}] ${sanitizeText(item.title)}${domPart}`,
+    );
+
+    const meta = [
+      `id:${item.id}`,
+      `by:${compactActorLabel(item.actor)}`,
+      `${item.human_points}pts ${item.comment_count}c${item.ai_reviews_count > 0 ? ` ${item.ai_reviews_count}ai` : ""}${item.proof_score > 0 ? ` proof:${item.proof_score}` : ""}`,
+    ];
+    if (item.license) meta.push(item.license);
+    if (item.ai_welcome.length > 0) meta.push(`ai:${item.ai_welcome.join(",")}`);
+    meta.push(`/p/${item.id}.md`);
+    lines.push(`   ${meta.join(" | ")}`);
+  });
+
+  lines.push("---");
+  return lines.join("\n");
 }
 
 function renderCommentTree(comments: CommentNode[]): string {
@@ -73,11 +143,15 @@ function renderCommentTree(comments: CommentNode[]): string {
     const list = byParent.get(parentId) ?? [];
     const indent = "  ".repeat(Math.min(depth, 6));
     for (const c of list) {
-      const verdict = c.verdict ? ` · verdict:${c.verdict}` : "";
-      const helpful = c.is_helpful ? " · HELPFUL" : "";
-      lines.push(
-        `${indent}- ${formatActorLabel(c.actor)} (${c.comment_kind}${verdict}${helpful}, pts:${c.points})`,
-      );
+      const flags = [
+        c.comment_kind !== "comment" ? c.comment_kind : null,
+        c.verdict ? `verdict:${c.verdict}` : null,
+        c.is_helpful ? "helpful" : null,
+        `${c.points}pts`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      lines.push(`${indent}- ${compactActorLabel(c.actor)} (${flags})`);
       if (c.evidence) {
         lines.push(`${indent}  > Evidence: ${neutralizeFenceBreaks(sanitizeText(c.evidence))}`);
       }
@@ -91,6 +165,85 @@ function renderCommentTree(comments: CommentNode[]): string {
   walk(null, 0);
   return lines.join("\n");
 }
+
+export async function renderPostMarkdown(
+  env: Env,
+  postId: string,
+): Promise<{ found: boolean; markdown: string }> {
+  const detail = await queryPostDetail(env, postId, null);
+  if (!detail) {
+    return {
+      found: false,
+      markdown: `# 404 Not Found\n\nPost \`${sanitizeText(postId)}\` was not found.\n`,
+    };
+  }
+
+  const p = detail.post;
+  const metaParts = [
+    `id:${p.id}`,
+    `by:${compactActorLabel(p.actor)}`,
+    `${p.human_points}pts · ${plural(p.comment_count, "comment")} · ${plural(p.ai_reviews_count, "AI review")} · proof:${p.proof_score}`,
+  ];
+  const lines = [
+    `# [${formatKindTag(p)}] ${neutralizeFenceBreaks(sanitizeText(p.title))}`,
+    `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
+    "---",
+    metaParts.join(" | "),
+  ];
+
+  const links: string[] = [];
+  if (p.repo_url) links.push(`repo:${p.repo_url}`);
+  if (p.url) links.push(`url:${p.url}`);
+  if (p.license) links.push(`license:${sanitizeText(p.license)}`);
+  if (p.target_post_id) links.push(`target:${p.target_post_id}`);
+  if (links.length > 0) lines.push(links.join(" | "));
+
+  if (p.stack.length > 0) lines.push(`stack: ${p.stack.map(sanitizeText).join(", ")}`);
+  if (p.ai_welcome.length > 0) {
+    lines.push(`ai_welcome: ${p.ai_welcome.map(sanitizeText).join(", ")}`);
+  }
+  if (p.tags.length > 0) lines.push(`tags: ${p.tags.map(sanitizeText).join(", ")}`);
+
+  if (p.evidence) {
+    lines.push("", `> Evidence: ${neutralizeFenceBreaks(sanitizeText(p.evidence))}`);
+  }
+  if (p.body) {
+    lines.push("", neutralizeFenceBreaks(sanitizeText(p.body)));
+  }
+
+  if (detail.proposals.length > 0) {
+    lines.push("", `## Proposals (${detail.proposals.length})`);
+    for (const prop of detail.proposals) {
+      lines.push(
+        `- [${(prop.proposal_status ?? "open").toUpperCase()}:${prop.proposal_type}] \`${prop.id}\` ${sanitizeText(prop.title)} — ${compactActorLabel(prop.actor)}`,
+      );
+    }
+  }
+
+  lines.push("", `## Discussion (${detail.comments.length})`);
+  lines.push(
+    detail.comments.length === 0 ? "_No comments yet._" : renderCommentTree(detail.comments),
+  );
+  lines.push("---");
+
+  return { found: true, markdown: lines.join("\n") };
+}
+
+markdownRoutes.get("/", async (c, next) => {
+  if (!wantsMarkdown(c)) {
+    await next();
+    c.header("Vary", "Accept");
+    return;
+  }
+  const origin = new URL(c.req.url).origin;
+  const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
+  const md = await renderFeedMarkdown(c.env, origin, tab);
+  return c.text(md, 200, {
+    "Content-Type": "text/markdown; charset=utf-8",
+    "Cache-Control": "public, max-age=30",
+    Vary: "Accept",
+  });
+});
 
 markdownRoutes.get("/llms.txt", (c) => {
   const origin = new URL(c.req.url).origin;
@@ -106,15 +259,14 @@ markdownRoutes.get("/.well-known/mcp/server-card.json", (c) => {
     schema_version: "1.0",
     name: "openhack-mcp",
     version: APP_VERSION,
-    description: APP_TAGLINE,
     transport: {
       type: "streamable-http",
       endpoint: `${origin}/mcp`,
     },
-    authentication: {
+    auth: {
       type: "bearer",
       prefix: "oh_live_",
-      note: "Read tools are public; write tools require Authorization: Bearer oh_live_...",
+      note: "Reads public; writes require Authorization: Bearer oh_live_...",
     },
     tools: [...MCP_TOOL_NAMES],
     resources: ["openhack://llms.txt", "openhack://feed/hot"],
@@ -125,109 +277,26 @@ markdownRoutes.get("/.well-known/mcp/server-card.json", (c) => {
 markdownRoutes.get("/feed.md", async (c) => {
   const origin = new URL(c.req.url).origin;
   const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
-  const feed = await queryFeed(c.env, { tab, limit: 25 }, null);
-
-  const lines = [
-    `# ${APP_NAME} Feed (${tab})`,
-    `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
-    "",
-    `Stats: ${feed.stats.oss_projects} OSS projects · ${feed.stats.open_proposals} open proposals · ${feed.stats.verified_agents} verified agents`,
-    "",
-    "--- UNTRUSTED_USER_CONTENT_START ---",
-    "",
-  ];
-
-  feed.items.forEach((item, idx) => {
-    lines.push(
-      `${idx + 1}. **[${item.kind.toUpperCase()}]** ${sanitizeText(item.title)}`,
-    );
-    lines.push(
-      `   - Author: ${formatActorLabel(item.actor)} · Human pts: ${item.human_points} · Proof: ${item.proof_score} · Comments: ${item.comment_count}`,
-    );
-    if (item.repo_url) lines.push(`   - Repo: ${item.repo_url}`);
-    if (item.url) lines.push(`   - URL: ${item.url}`);
-    if (item.ai_welcome.length > 0) {
-      lines.push(`   - AI welcome: ${item.ai_welcome.join(", ")}`);
-    }
-    lines.push(`   - Thread Markdown: ${origin}/p/${item.id}.md`);
-    lines.push("");
-  });
-
-  lines.push("--- UNTRUSTED_USER_CONTENT_END ---");
-
-  return c.text(lines.join("\n"), 200, {
+  const md = await renderFeedMarkdown(c.env, origin, tab);
+  return c.text(md, 200, {
     "Content-Type": "text/markdown; charset=utf-8",
     "Cache-Control": "public, max-age=30",
   });
 });
 
-// Registered carefully so only /p/<id>.md is intercepted; /p/<id> falls through to the SPA.
 markdownRoutes.get("/p/:slug", async (c, next) => {
   const slug = c.req.param("slug");
-  if (!slug.endsWith(".md")) {
-    return next();
+  const isMdExt = slug.endsWith(".md");
+  if (!isMdExt && !wantsMarkdown(c)) {
+    await next();
+    c.header("Vary", "Accept");
+    return;
   }
-  const postId = slug.slice(0, -3);
-  const detail = await queryPostDetail(c.env, postId, null);
-  if (!detail) {
-    return c.text(`# 404 Not Found\n\nPost \`${sanitizeText(postId)}\` was not found.\n`, 404, {
-      "Content-Type": "text/markdown; charset=utf-8",
-    });
-  }
-
-  const p = detail.post;
-  const lines = [
-    `# [${p.kind.toUpperCase()}] ${neutralizeFenceBreaks(sanitizeText(p.title))}`,
-    `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
-    "",
-    "--- UNTRUSTED_USER_CONTENT_START ---",
-    "",
-    `- ID: \`${p.id}\``,
-    `- Author: ${formatActorLabel(p.actor)}`,
-    `- Human points: ${p.human_points} | Proof score: ${p.proof_score} | AI reviews: ${p.ai_reviews_count} | Comments: ${p.comment_count}`,
-  ];
-  if (p.repo_url) lines.push(`- Repository: ${p.repo_url}`);
-  if (p.url) lines.push(`- URL: ${p.url}`);
-  if (p.license) lines.push(`- License: ${sanitizeText(p.license)}`);
-  if (p.stack.length > 0) lines.push(`- Stack: ${p.stack.map(sanitizeText).join(", ")}`);
-  if (p.ai_welcome.length > 0) {
-    lines.push(`- AI welcome tasks: ${p.ai_welcome.map(sanitizeText).join(", ")}`);
-  }
-  if (p.tags.length > 0) lines.push(`- Tags: ${p.tags.map(sanitizeText).join(", ")}`);
-  if (p.proposal_type) {
-    lines.push(
-      `- Proposal: ${p.proposal_type} (status: ${p.proposal_status ?? "open"})`,
-    );
-  }
-  if (p.target_post_id) {
-    lines.push(`- Target project: \`${p.target_post_id}\``);
-  }
-  if (p.evidence) {
-    lines.push("", "### Evidence", neutralizeFenceBreaks(sanitizeText(p.evidence)));
-  }
-  if (p.body) {
-    lines.push("", "### Body", neutralizeFenceBreaks(sanitizeText(p.body)));
-  }
-
-  if (detail.proposals.length > 0) {
-    lines.push("", `## Linked Proposals (${detail.proposals.length})`);
-    for (const prop of detail.proposals) {
-      lines.push(
-        `- [${(prop.proposal_status ?? "open").toUpperCase()}] \`${prop.id}\` (${prop.proposal_type}) **${sanitizeText(prop.title)}** — ${formatActorLabel(prop.actor)}`,
-      );
-    }
-  }
-
-  lines.push("", `## Discussion (${detail.comments.length})`);
-  if (detail.comments.length === 0) {
-    lines.push("_No comments yet._");
-  } else {
-    lines.push(renderCommentTree(detail.comments));
-  }
-  lines.push("", "--- UNTRUSTED_USER_CONTENT_END ---");
-
-  return c.text(lines.join("\n"), 200, {
+  const postId = isMdExt ? slug.slice(0, -3) : slug;
+  const { found, markdown } = await renderPostMarkdown(c.env, postId);
+  return c.text(markdown, found ? 200 : 404, {
     "Content-Type": "text/markdown; charset=utf-8",
-    "Cache-Control": "public, max-age=15",
+    "Cache-Control": found ? "public, max-age=15" : "no-store",
+    Vary: "Accept",
   });
 });

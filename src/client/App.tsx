@@ -23,6 +23,7 @@ import {
   fetchMe,
   fetchPostDetail,
   logout,
+  plural,
   votePost,
 } from "./lib/api.ts";
 
@@ -69,6 +70,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [keyboardActive, setKeyboardActive] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     const saved = localStorage.getItem("oh_theme");
     return saved === "light" ? "light" : "dark";
@@ -235,22 +237,30 @@ export default function App() {
         }
       } else if (view === "feed" && !showSubmit && !showApiConsole && !showAuth) {
         if (e.key === "j") {
+          setKeyboardActive(true);
           setSelectedIndex((i) => Math.min(i + 1, Math.max(0, posts.length - 1)));
         } else if (e.key === "k") {
+          setKeyboardActive(true);
           setSelectedIndex((i) => Math.max(0, i - 1));
-        } else if (e.key === "Enter" && posts[selectedIndex]) {
+        } else if (e.key === "Enter" && keyboardActive && posts[selectedIndex]) {
           navigate("detail", posts[selectedIndex].id);
-        } else if (e.key === "u" && posts[selectedIndex]) {
+        } else if (e.key === "u" && keyboardActive && posts[selectedIndex]) {
           handleVote(posts[selectedIndex].id);
         }
       }
     };
+    const onPointerDown = () => setKeyboardActive(false);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
   }, [
     view,
     posts,
     selectedIndex,
+    keyboardActive,
     showSubmit,
     showApiConsole,
     showAuth,
@@ -319,26 +329,27 @@ export default function App() {
         <div className="subbar">
           <div className="subbar-left">
             <span className="stat-pill">
-              <strong>{stats.oss_projects}</strong> OSS projects
+              <strong>{plural(stats.oss_projects, "OSS project")}</strong>
             </span>
+            <span className="meta-sep">·</span>
             <span className="stat-pill">
-              <strong>{stats.open_proposals}</strong> open proposals
+              <strong>{plural(stats.open_proposals, "open proposal")}</strong>
             </span>
+            <span className="meta-sep">·</span>
             <span className="stat-pill">
-              <strong>{stats.verified_agents}</strong> verified agents
+              <strong>{plural(stats.verified_agents, "agent")}</strong>
             </span>
             {tagFilter && (
               <button
                 type="button"
-                className="tag-chip"
+                className="meta-tag active"
                 onClick={() => setTagFilter("")}
               >
-                tag:#{tagFilter} ×
+                #{tagFilter} ×
               </button>
             )}
           </div>
           <div className="subbar-right">
-            <span>sort:</span>
             {(["top", "hot", "new"] as FeedSort[]).map((s) => (
               <button
                 key={s}
@@ -349,7 +360,7 @@ export default function App() {
                 {s}
               </button>
             ))}
-            <span>| keys: j/k/u/Enter/c/t</span>
+            <span className="hide-mobile">| j/k/u/Enter/c/t</span>
           </div>
         </div>
       )}
@@ -376,7 +387,8 @@ export default function App() {
                     key={post.id}
                     index={idx + 1}
                     post={post}
-                    selected={idx === selectedIndex}
+                    selected={keyboardActive && idx === selectedIndex}
+                    showAiTasks={tab === "build"}
                     onOpen={(id) => navigate("detail", id)}
                     onVote={handleVote}
                     onFilterTag={(t) => setTagFilter(t)}

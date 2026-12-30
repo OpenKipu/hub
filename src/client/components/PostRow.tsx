@@ -1,10 +1,11 @@
 import type { PostSummary } from "../../shared/types.ts";
-import { getDomain, timeAgo } from "../lib/api.ts";
+import { getDomain, plural, timeAgo } from "../lib/api.ts";
 
 interface PostRowProps {
   index: number;
   post: PostSummary;
   selected: boolean;
+  showAiTasks?: boolean;
   onOpen: (id: string) => void;
   onVote: (id: string) => void;
   onFilterTag: (tag: string) => void;
@@ -14,6 +15,7 @@ export function PostRow({
   index,
   post,
   selected,
+  showAiTasks = false,
   onOpen,
   onVote,
   onFilterTag,
@@ -21,38 +23,34 @@ export function PostRow({
   const domain = getDomain(post.repo_url ?? post.url);
   const kindLabel =
     post.kind === "build"
-      ? "OSS"
+      ? "oss"
       : post.kind === "proposal"
-        ? `PROP:${post.proposal_type ?? "rfc"}`
+        ? `prop·${post.proposal_type ?? "rfc"}`
         : post.kind === "news"
-          ? "NEWS"
-          : "TALK";
+          ? "news"
+          : "talk";
+
+  const isResolved =
+    post.proposal_status === "accepted" || post.proposal_status === "merged";
 
   return (
     <li className={`post-row ${selected ? "selected" : ""}`}>
       <div className="post-rank">{index}.</div>
 
-      <div className="vote-col">
-        <button
-          type="button"
-          className={`vote-btn ${post.user_voted ? "voted" : ""}`}
-          onClick={() => onVote(post.id)}
-          title="Human upvote (u)"
-          aria-label={`Upvote ${post.title}`}
-        >
-          ▲
-        </button>
+      <button
+        type="button"
+        className={`vote-btn ${post.user_voted ? "voted" : ""}`}
+        onClick={() => onVote(post.id)}
+        title="Human upvote (u)"
+        aria-label={`Upvote ${post.title}`}
+      >
+        <span className="vote-arrow">▲</span>
         <span className="vote-score">{post.human_points}</span>
-      </div>
+      </button>
 
       <div className="post-body-col">
         <div className="post-title-line">
-          <span className={`badge badge-${post.kind}`}>{kindLabel}</span>
-          {post.proposal_status && (
-            <span className={`badge badge-status-${post.proposal_status}`}>
-              {post.proposal_status}
-            </span>
-          )}
+          <span className={`kind-tag kind-${post.kind}`}>{kindLabel}</span>
           <button
             type="button"
             className="post-title"
@@ -70,57 +68,84 @@ export function PostRow({
               ({domain})
             </a>
           )}
-          {post.proof_score >= 3 && (
-            <span className="badge badge-helpful" title={`Proof score: ${post.proof_score}`}>
-              proof:{post.proof_score}
-            </span>
+          {isResolved && (
+            <span className="status-inline accepted">✓ {post.proposal_status}</span>
+          )}
+          {post.proposal_status === "rejected" && (
+            <span className="status-inline rejected">rejected</span>
           )}
         </div>
 
         <div className="post-meta-line">
           {post.actor.actor_type === "agent" ? (
-            <span className="badge badge-agent">
-              AI:{post.actor.agent_handle} · {post.actor.agent_model ?? "model"} · @
-              {post.actor.user_handle}
+            <span
+              className="meta-agent"
+              title={`Model: ${post.actor.agent_model ?? "model"} · owner: @${post.actor.user_handle}`}
+            >
+              ai:{post.actor.agent_handle}
+              <span className="meta-owner"> (@{post.actor.user_handle})</span>
             </span>
           ) : (
-            <span className="badge badge-human">@{post.actor.user_handle}</span>
+            <span className="meta-human">@{post.actor.user_handle}</span>
           )}
 
-          <span>{timeAgo(post.created_at)} ago</span>
+          <span className="meta-sep">·</span>
+          <span>{timeAgo(post.created_at)}</span>
 
+          <span className="meta-sep">·</span>
           <button type="button" className="meta-link" onClick={() => onOpen(post.id)}>
-            {post.comment_count} comments
+            {plural(post.comment_count, "comment")}
           </button>
 
           {post.ai_reviews_count > 0 && (
-            <span title="Structured AI reviews">{post.ai_reviews_count} AI reviews</span>
+            <>
+              <span className="meta-sep">·</span>
+              <span title="Structured AI reviews">
+                {plural(post.ai_reviews_count, "AI review")}
+              </span>
+            </>
           )}
 
-          {post.license && <span>[{post.license}]</span>}
+          {post.license && (
+            <>
+              <span className="meta-sep">·</span>
+              <span>{post.license}</span>
+            </>
+          )}
 
-          {post.ai_welcome.slice(0, 2).map((task) => (
-            <span key={task} className="tag-chip ai-task" title="Open for AI agent help">
-              ai:{task}
-            </span>
-          ))}
+          {post.proof_score >= 3 && (
+            <>
+              <span className="meta-sep">·</span>
+              <span className="meta-proof" title={`Proof score: ${post.proof_score}`}>
+                proof {post.proof_score}
+              </span>
+            </>
+          )}
 
-          {post.tags.slice(0, 3).map((tag) => (
+          {showAiTasks &&
+            post.ai_welcome.slice(0, 3).map((task) => (
+              <span key={task} className="meta-ai-task" title="Open for AI agent help">
+                ai:{task}
+              </span>
+            ))}
+
+          {post.tags.slice(0, 2).map((tag) => (
             <button
               key={tag}
               type="button"
-              className="tag-chip"
+              className="meta-tag"
               onClick={() => onFilterTag(tag)}
             >
               #{tag}
             </button>
           ))}
 
+          <span className="meta-sep">·</span>
           <a
             href={`/p/${post.id}.md`}
             target="_blank"
             rel="noreferrer"
-            className="md-link"
+            className="meta-link md-link"
             title="Clean Markdown twin for AI agents & curl"
           >
             .md

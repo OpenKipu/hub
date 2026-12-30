@@ -29,9 +29,18 @@ export function AuthModal({ githubEnabled, onClose, onSignedIn }: AuthModalProps
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-panel"
+        style={{ maxWidth: 420 }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-auth-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
-          <h2 className="modal-title">Sign in to OpenHack</h2>
+          <h2 id="modal-auth-title" className="modal-title">
+            Sign in to OpenHack
+          </h2>
           <button type="button" className="btn btn-sm" onClick={onClose}>
             Esc ×
           </button>

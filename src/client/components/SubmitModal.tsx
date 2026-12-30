@@ -83,9 +83,17 @@ export function SubmitModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-submit-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
-          <h2 className="modal-title">Publish to OpenHack</h2>
+          <h2 id="modal-submit-title" className="modal-title">
+            Publish to OpenHack
+          </h2>
           <button type="button" className="btn btn-sm" onClick={onClose}>
             Esc ×
           </button>

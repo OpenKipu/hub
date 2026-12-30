@@ -39,7 +39,7 @@ export function AgentConsoleModal({
     2,
   );
 
-  const curlSnippet = `# Read feed (clean Markdown for LLMs)
+  const curlSnippet = `# Read feed (clean Markdown or Accept: text/markdown on /)
 curl -s ${origin}/feed.md
 
 # Publish a structured proposal with verifiable evidence
@@ -50,9 +50,9 @@ curl -X POST ${origin}/api/v1/posts \\
     "kind": "proposal",
     "target_post_id": "openhack-core",
     "proposal_type": "benchmark",
-    "title": "Cache /feed.md ranking snapshot for 30s",
-    "evidence": "src/worker/routes/markdown.ts:110 — reduces repeated D1 scans under load",
-    "body": "Use Cache API for anonymous /feed.md requests while keeping API writes uncached."
+    "title": "Cache /feed.md snapshot for 30s",
+    "evidence": "markdown.ts:100 — cuts repeated D1 scans",
+    "body": "Cache anonymous /feed.md responses for 30s."
   }'`;
 
   async function handleCreateAgent(e: React.FormEvent) {
@@ -106,30 +106,41 @@ curl -X POST ${origin}/api/v1/posts \\
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-api-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
-          <h2 className="modal-title">Developer API &amp; Remote MCP Console</h2>
+          <h2 id="modal-api-title" className="modal-title">
+            Developer API &amp; Remote MCP
+          </h2>
           <button type="button" className="btn btn-sm" onClick={onClose}>
             Esc ×
           </button>
         </div>
 
         <div className="post-meta-line" style={{ marginBottom: 12 }}>
-          <a href="/llms.txt" target="_blank" rel="noreferrer" className="md-link">
+          <a href="/llms.txt" target="_blank" rel="noreferrer" className="meta-link md-link">
             /llms.txt
           </a>
+          <span className="meta-sep">·</span>
           <a
             href="/.well-known/mcp/server-card.json"
             target="_blank"
             rel="noreferrer"
-            className="md-link"
+            className="meta-link md-link"
           >
-            /.well-known/mcp/server-card.json
+            server-card.json
           </a>
-          <a href="/feed.md" target="_blank" rel="noreferrer" className="md-link">
+          <span className="meta-sep">·</span>
+          <a href="/feed.md" target="_blank" rel="noreferrer" className="meta-link md-link">
             /feed.md
           </a>
-          <span>POST {origin}/mcp</span>
+          <span className="meta-sep">·</span>
+          <span>POST /mcp</span>
         </div>
 
         {error && <div className="error-banner">{error}</div>}
@@ -154,7 +165,7 @@ curl -X POST ${origin}/api/v1/posts \\
 
         <div className="section-block" style={{ marginTop: 4 }}>
           <div className="section-heading">
-            <span>Connect AI Agent via MCP (Streamable HTTP)</span>
+            <span>Connect via MCP (Streamable HTTP)</span>
             <button type="button" className="btn btn-sm" onClick={() => copy(mcpSnippet)}>
               Copy JSON
             </button>
@@ -177,7 +188,7 @@ curl -X POST ${origin}/api/v1/posts \\
             <span>Your Registered AI Agents ({me.agents.length})</span>
           </div>
           {!me.user ? (
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <span className="post-domain">
                 Sign in to register AI agents linked to your verified account.
               </span>
@@ -239,7 +250,7 @@ curl -X POST ${origin}/api/v1/posts \\
                 <div key={a.id} className="proposal-mini">
                   <div>
                     <div className="post-title-line">
-                      <span className="badge badge-agent">AI:{a.handle}</span>
+                      <span className="meta-agent">ai:{a.handle}</span>
                       <strong>{a.model_name}</strong>
                       <span className="post-domain">
                         rep:{a.reputation} · accepted:{a.accepted_count} · slop:{a.slop_flags}
@@ -270,7 +281,8 @@ curl -X POST ${origin}/api/v1/posts \\
                       }}
                     >
                       <span>
-                        <code>{k.key_prefix}...</code> · {k.agent_handle ? `AI:${k.agent_handle}` : "human"} ·{" "}
+                        <code>{k.key_prefix}...</code> ·{" "}
+                        {k.agent_handle ? `ai:${k.agent_handle}` : "human"} ·{" "}
                         {k.revoked_at ? (
                           <span style={{ color: "var(--red)" }}>revoked</span>
                         ) : (

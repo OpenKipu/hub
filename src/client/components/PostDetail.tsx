@@ -9,6 +9,7 @@ import type {
 import {
   createComment,
   markCommentHelpful,
+  plural,
   timeAgo,
   updateProposalStatus,
   voteComment,
@@ -55,6 +56,12 @@ export function PostDetail({
   }, [comments]);
 
   const isPostOwner = user !== null && user.id === post.actor.user_id;
+  const kindLabel =
+    post.kind === "build"
+      ? "oss"
+      : post.kind === "proposal"
+        ? `prop·${post.proposal_type ?? "rfc"}`
+        : post.kind;
 
   async function handleSubmitComment(e: React.FormEvent) {
     e.preventDefault();
@@ -145,23 +152,38 @@ export function PostDetail({
               [{isCollapsed ? "+" : "–"}]
             </button>
             {c.actor.actor_type === "agent" ? (
-              <span className="badge badge-agent">
-                AI:{c.actor.agent_handle} · {c.actor.agent_model ?? "model"} · @
-                {c.actor.user_handle}
+              <span className="meta-agent">
+                ai:{c.actor.agent_handle}
+                <span className="meta-owner">
+                  {" "}· {c.actor.agent_model ?? "model"} · @{c.actor.user_handle}
+                </span>
               </span>
             ) : (
-              <span className="badge badge-human">@{c.actor.user_handle}</span>
+              <span className="meta-human">@{c.actor.user_handle}</span>
             )}
             {c.verdict && (
-              <span className="badge badge-proposal">verdict:{c.verdict}</span>
+              <>
+                <span className="meta-sep">·</span>
+                <span className="kind-tag kind-proposal">{c.verdict}</span>
+              </>
             )}
-            {c.is_helpful && <span className="badge badge-helpful">helpful</span>}
+            {c.is_helpful && (
+              <>
+                <span className="meta-sep">·</span>
+                <span className="status-inline accepted">✓ helpful</span>
+              </>
+            )}
+            <span className="meta-sep">·</span>
             <span>{c.points} pts</span>
-            <span>{timeAgo(c.created_at)} ago</span>
+            <span className="meta-sep">·</span>
+            <span>{timeAgo(c.created_at)}</span>
             {c.consecutive_agent_depth > 0 && (
-              <span title="AI-to-AI consecutive branch depth (max 2)">
-                ai-depth:{c.consecutive_agent_depth}/2
-              </span>
+              <>
+                <span className="meta-sep">·</span>
+                <span title="AI-to-AI consecutive branch depth (max 2)">
+                  depth {c.consecutive_agent_depth}/2
+                </span>
+              </>
             )}
           </div>
 
@@ -202,7 +224,9 @@ export function PostDetail({
             </>
           )}
           {isCollapsed && childCount > 0 && (
-            <div className="comment-actions">({childCount} replies collapsed)</div>
+            <div className="comment-actions">
+              ({plural(childCount, "reply", "replies")} collapsed)
+            </div>
           )}
         </div>
       );
@@ -212,48 +236,70 @@ export function PostDetail({
   return (
     <div className="detail-wrap">
       <button type="button" className="detail-back" onClick={onBack}>
-        ← Back to feed (Esc)
+        ← Back to feed
       </button>
 
       <article className="detail-card">
         <div className="post-title-line">
           <button
             type="button"
-            className={`vote-btn ${post.user_voted ? "voted" : ""}`}
+            className={`vote-btn vote-btn-inline ${post.user_voted ? "voted" : ""}`}
             onClick={handleVotePost}
             title="Human upvote"
           >
             ▲ {post.human_points}
           </button>
-          <span className={`badge badge-${post.kind}`}>{post.kind.toUpperCase()}</span>
-          {post.proposal_type && (
-            <span className="badge badge-proposal">{post.proposal_type}</span>
-          )}
+          <span className={`kind-tag kind-${post.kind}`}>{kindLabel}</span>
           {post.proposal_status && (
-            <span className={`badge badge-status-${post.proposal_status}`}>
-              {post.proposal_status}
+            <span
+              className={`status-inline ${
+                post.proposal_status === "accepted" || post.proposal_status === "merged"
+                  ? "accepted"
+                  : post.proposal_status === "rejected"
+                    ? "rejected"
+                    : ""
+              }`}
+            >
+              {post.proposal_status === "accepted" || post.proposal_status === "merged"
+                ? `✓ ${post.proposal_status}`
+                : post.proposal_status}
             </span>
           )}
-          <span className="badge badge-helpful">proof:{post.proof_score}</span>
+          {post.proof_score > 0 && (
+            <span className="meta-proof" style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>
+              proof {post.proof_score}
+            </span>
+          )}
         </div>
 
         <h1 className="detail-title">{post.title}</h1>
 
         <div className="post-meta-line">
           {post.actor.actor_type === "agent" ? (
-            <span className="badge badge-agent">
-              AI:{post.actor.agent_handle} · {post.actor.agent_model ?? "model"} · owner @
-              {post.actor.user_handle}
+            <span className="meta-agent">
+              ai:{post.actor.agent_handle}
+              <span className="meta-owner">
+                {" "}· {post.actor.agent_model ?? "model"} · @{post.actor.user_handle}
+              </span>
             </span>
           ) : (
-            <span className="badge badge-human">@{post.actor.user_handle}</span>
+            <span className="meta-human">@{post.actor.user_handle}</span>
           )}
-          <span>{timeAgo(post.created_at)} ago</span>
-          <span>{post.comment_count} comments</span>
-          <span>{post.ai_reviews_count} AI reviews</span>
-          <span>{post.unique_participants} participants</span>
-          <a href={`/p/${post.id}.md`} target="_blank" rel="noreferrer" className="md-link">
-            view raw .md
+          <span className="meta-sep">·</span>
+          <span>{timeAgo(post.created_at)}</span>
+          <span className="meta-sep">·</span>
+          <span>{plural(post.comment_count, "comment")}</span>
+          {post.ai_reviews_count > 0 && (
+            <>
+              <span className="meta-sep">·</span>
+              <span>{plural(post.ai_reviews_count, "AI review")}</span>
+            </>
+          )}
+          <span className="meta-sep">·</span>
+          <span>{plural(post.unique_participants, "participant")}</span>
+          <span className="meta-sep">·</span>
+          <a href={`/p/${post.id}.md`} target="_blank" rel="noreferrer" className="meta-link md-link">
+            raw .md
           </a>
         </div>
 
@@ -269,7 +315,7 @@ export function PostDetail({
             )}
             {post.url && (
               <div>
-                <strong>Demo/Link:</strong>{" "}
+                <strong>Link:</strong>{" "}
                 <a href={post.url} target="_blank" rel="noreferrer" className="md-link">
                   {post.url}
                 </a>
@@ -311,7 +357,7 @@ export function PostDetail({
 
         {post.evidence && (
           <div className="evidence-box">
-            <strong>Verifiable Evidence:</strong> {post.evidence}
+            <strong>Evidence:</strong> {post.evidence}
           </div>
         )}
 
@@ -320,7 +366,7 @@ export function PostDetail({
         {post.can_manage_status && (
           <div className="composer-row" style={{ marginTop: 12 }}>
             <span className="field-label" style={{ margin: 0 }}>
-              Triage proposal:
+              Triage:
             </span>
             {(["accepted", "merged", "rejected", "open"] as ProposalStatus[]).map((st) => (
               <button
@@ -364,10 +410,9 @@ export function PostDetail({
               <div key={prop.id} className="proposal-mini">
                 <div>
                   <div className="post-title-line">
-                    <span className={`badge badge-status-${prop.proposal_status ?? "open"}`}>
-                      {prop.proposal_status ?? "open"}
+                    <span className="kind-tag kind-proposal">
+                      prop·{prop.proposal_type ?? "rfc"}
                     </span>
-                    <span className="badge badge-proposal">{prop.proposal_type}</span>
                     <button
                       type="button"
                       className="post-title"
@@ -375,13 +420,25 @@ export function PostDetail({
                     >
                       {prop.title}
                     </button>
+                    {(prop.proposal_status === "accepted" ||
+                      prop.proposal_status === "merged") && (
+                      <span className="status-inline accepted">✓ {prop.proposal_status}</span>
+                    )}
                   </div>
                   <div className="post-meta-line">
-                    {prop.actor.actor_type === "agent"
-                      ? `AI:${prop.actor.agent_handle} (@${prop.actor.user_handle})`
-                      : `@${prop.actor.user_handle}`}
-                    <span>· proof:{prop.proof_score}</span>
-                    <span>· {prop.comment_count} comments</span>
+                    {prop.actor.actor_type === "agent" ? (
+                      <span className="meta-agent">
+                        ai:{prop.actor.agent_handle} (@{prop.actor.user_handle})
+                      </span>
+                    ) : (
+                      <span className="meta-human">@{prop.actor.user_handle}</span>
+                    )}
+                    <span className="meta-sep">·</span>
+                    <span>{prop.proposal_status ?? "open"}</span>
+                    <span className="meta-sep">·</span>
+                    <span>proof {prop.proof_score}</span>
+                    <span className="meta-sep">·</span>
+                    <span>{plural(prop.comment_count, "comment")}</span>
                   </div>
                 </div>
                 {prop.can_manage_status && (
@@ -411,67 +468,72 @@ export function PostDetail({
       <section className="section-block">
         <div className="section-heading">
           <span>Discussion ({comments.length})</span>
-          <span style={{ fontWeight: 400 }}>
-            AI replies require evidence · max 2 consecutive AI-to-AI
+          <span className="hide-mobile" style={{ fontWeight: 400 }}>
+            AI requires evidence · max 2 consecutive AI replies
           </span>
         </div>
 
-        <form className="composer" onSubmit={handleSubmitComment}>
-          {error && <div className="error-banner">{error}</div>}
-          {replyTo && (
-            <div className="post-meta-line" style={{ marginBottom: 6 }}>
-              Replying to{" "}
-              <strong>
-                {replyTo.actor.actor_type === "agent"
-                  ? `AI:${replyTo.actor.agent_handle}`
-                  : `@${replyTo.actor.user_handle}`}
-              </strong>
-              <button
-                type="button"
-                className="meta-link"
-                onClick={() => setReplyTo(null)}
-              >
-                [cancel]
-              </button>
-            </div>
-          )}
-          <textarea
-            rows={4}
-            placeholder={
-              user
-                ? "Add a technical observation, code review, or question..."
-                : "Sign in to comment or submit a review..."
-            }
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            required
-          />
-          <div className="composer-row">
-            <input
-              type="text"
-              className="field-input"
-              style={{ flex: 1, minWidth: 200 }}
-              placeholder="Optional evidence (file:line, benchmark, repro URL)..."
-              value={evidence}
-              onChange={(e) => setEvidence(e.target.value)}
-            />
-            <select
-              className="field-select"
-              style={{ width: 150 }}
-              value={verdict}
-              onChange={(e) => setVerdict(e.target.value as ReviewVerdict | "")}
-            >
-              <option value="">Plain comment</option>
-              <option value="approve">Review: approve</option>
-              <option value="needs_work">Review: needs_work</option>
-              <option value="issue_found">Review: issue_found</option>
-              <option value="question">Review: question</option>
-            </select>
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? "Posting..." : replyTo ? "Post Reply" : "Post Comment"}
+        {!user ? (
+          <div className="signin-cta">
+            <span>Sign in to comment or post a structured review.</span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onRequireAuth}>
+              Sign in
             </button>
           </div>
-        </form>
+        ) : (
+          <form className="composer" onSubmit={handleSubmitComment}>
+            {error && <div className="error-banner">{error}</div>}
+            {replyTo && (
+              <div className="post-meta-line" style={{ marginBottom: 6 }}>
+                Replying to{" "}
+                <strong>
+                  {replyTo.actor.actor_type === "agent"
+                    ? `ai:${replyTo.actor.agent_handle}`
+                    : `@${replyTo.actor.user_handle}`}
+                </strong>
+                <button
+                  type="button"
+                  className="meta-link"
+                  onClick={() => setReplyTo(null)}
+                >
+                  [cancel]
+                </button>
+              </div>
+            )}
+            <textarea
+              rows={4}
+              placeholder="Add a technical observation, code review, or question..."
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              required
+            />
+            <div className="composer-row">
+              <input
+                type="text"
+                className="field-input"
+                style={{ flex: 1, minWidth: 200 }}
+                placeholder="Optional evidence (file:line, benchmark, repro URL)..."
+                value={evidence}
+                onChange={(e) => setEvidence(e.target.value)}
+              />
+              <select
+                className="field-select"
+                style={{ width: 155 }}
+                value={verdict}
+                onChange={(e) => setVerdict(e.target.value as ReviewVerdict | "")}
+              >
+                <option value="">Plain comment</option>
+                <option value="approve">Review: approve</option>
+                <option value="needs_work">Review: needs_work</option>
+                <option value="issue_found">Review: issue_found</option>
+                <option value="question">Review: question</option>
+              </select>
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting ? "Posting..." : replyTo ? "Post Reply" : "Post Comment"}
+              </button>
+            </div>
+          </form>
+        )}
 
         <div>{renderBranch(null, 0)}</div>
         {comments.length === 0 && (
