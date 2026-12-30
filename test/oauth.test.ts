@@ -313,4 +313,180 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
     });
     expect(goodRes.status).toBe(200);
   });
+
+  it("supports OAuth 2.1 RFC 8414, RFC 9728, RFC 7591 DCR, RFC 9126 PAR, refresh rotation + reuse detection, and RFC 7662 introspect", async () => {
+    // RFC 8414 & RFC 9728
+    const asMetaRes = await SELF.fetch(
+      "http://localhost/.well-known/oauth-authorization-server",
+    );
+    expect(asMetaRes.status).toBe(200);
+    const asMeta = (await asMetaRes.json()) as {
+      pushed_authorization_request_endpoint: string;
+      registration_endpoint: string;
+      introspection_endpoint: string;
+      grant_types_supported: string[];
+    };
+    expect(asMeta.pushed_authorization_request_endpoint).toContain("/oauth/par");
+    expect(asMeta.registration_endpoint).toContain("/oauth/register");
+    expect(asMeta.introspection_endpoint).toContain("/oauth/introspect");
+    expect(asMeta.grant_types_supported).toContain("refresh_token");
+
+    const prMetaRes = await SELF.fetch(
+      "http://localhost/.well-known/oauth-protected-resource",
+    );
+    expect(prMetaRes.status).toBe(200);
+    const prMeta = (await prMetaRes.json()) as { resource: string };
+    expect(prMeta.resource).toBe("http://localhost/mcp");
+
+    // RFC 7591 DCR: reject unsafe redirect URI
+    const badDcr = await SELF.fetch("http://localhost/oauth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_name: "Unsafe Client",
+        redirect_uris: ["http://evil.example.com/cb"],
+      }),
+    });
+    expect(badDcr.status).toBe(400);
+
+    // RFC 7591 DCR: register valid public MCP client
+    const dcrRes = await SELF.fetch("http://localhost/oauth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_name: "MCP CLI Client",
+        redirect_uris: ["http://localhost:8999/callback"],
+        token_endpoint_auth_method: "none",
+        scope: "openid profile reputation offline_access",
+      }),
+    });
+    expect(dcrRes.status).toBe(201);
+    const dcr = (await dcrRes.json()) as { client_id: string };
+    expect(dcr.client_id.startsWith("oh_app_")).toBe(true);
+
+    // Login human user
+    const loginRes = await SELF.fetch("http://localhost/auth/dev-login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ handle: "oauth21_dev" }),
+    });
+    const cookie = loginRes.headers.get("set-cookie")!.split(";")[0];
+
+    // RFC 9126 PAR push with PKCE + resource indicator
+    const { verifier, challenge } = await createPkcePair();
+    const parRes = await SELF.fetch("http://localhost/oauth/par", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: dcr.client_id,
+        redirect_uri: "http://localhost:8999/callback",
+        response_type: "code",
+        scope: "openid profile offline_access",
+        state: "par_state",
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+        resource: "https://api.partner.dev/mcp",
+      }),
+    });
+    expect(parRes.status).toBe(201);
+    const { request_uri } = (await parRes.json()) as { request_uri: string };
+    expect(request_uri.startsWith("urn:ietf:params:oauth:request_uri:")).toBe(true);
+
+    // Approve via PAR request_uri
+    const approveRes = await SELF.fetch("http://localhost/api/v1/oauth/authorize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ request_uri, decision: "approve" }),
+    });
+    expect(approveRes.status).toBe(200);
+    const code = new URL(
+      ((await approveRes.json()) as { redirect_to: string }).redirect_to,
+    ).searchParams.get("code")!;
+
+    // Exchange code -> access_token + refresh_token + id_token (with resource aud + acr/amr)
+    const tok1Res = await SELF.fetch("http://localhost/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: dcr.client_id,
+        redirect_uri: "http://localhost:8999/callback",
+        code,
+        code_verifier: verifier,
+      }),
+    });
+    expect(tok1Res.status).toBe(200);
+    const tok1 = (await tok1Res.json()) as {
+      access_token: string;
+      refresh_token: string;
+      id_token: string;
+    };
+    expect(tok1.refresh_token.startsWith("oh_rt_")).toBe(true);
+
+    const claims = JSON.parse(
+      new TextDecoder().decode(base64UrlDecodeBytes(tok1.id_token.split(".")[1])),
+    ) as { aud: string[]; acr: string; amr: string[] };
+    expect(claims.aud).toContain("https://api.partner.dev/mcp");
+    expect(claims.acr).toBe("urn:openhack:aal1:dev");
+
+    // RFC 7662 Introspect active token
+    const intro1 = await SELF.fetch("http://localhost/oauth/introspect", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: dcr.client_id,
+        token: tok1.access_token,
+      }),
+    });
+    expect(intro1.status).toBe(200);
+    expect(((await intro1.json()) as { active: boolean }).active).toBe(true);
+
+    // Refresh token rotation succeeds -> returns tok2
+    const tok2Res = await SELF.fetch("http://localhost/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: dcr.client_id,
+        refresh_token: tok1.refresh_token,
+      }),
+    });
+    expect(tok2Res.status).toBe(200);
+    const tok2 = (await tok2Res.json()) as {
+      access_token: string;
+      refresh_token: string;
+    };
+    expect(tok2.refresh_token).not.toBe(tok1.refresh_token);
+
+    // REUSE DETECTION: reusing rotated tok1.refresh_token revokes the entire family!
+    const reuseRes = await SELF.fetch("http://localhost/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: dcr.client_id,
+        refresh_token: tok1.refresh_token,
+      }),
+    });
+    expect(reuseRes.status).toBe(400);
+
+    // Both tok2.access_token and tok2.refresh_token must now be revoked
+    const introRevoked = await SELF.fetch("http://localhost/oauth/introspect", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: dcr.client_id,
+        token: tok2.access_token,
+      }),
+    });
+    expect(((await introRevoked.json()) as { active: boolean }).active).toBe(false);
+
+    const overviewRes = await SELF.fetch("http://localhost/api/v1/security/overview", {
+      headers: { Cookie: cookie },
+    });
+    const overview = (await overviewRes.json()) as {
+      events: Array<{ event_type: string }>;
+    };
+    expect(overview.events.map((e) => e.event_type)).toContain("refresh_reuse_detected");
+  });
 });

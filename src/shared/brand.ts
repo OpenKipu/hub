@@ -25,6 +25,7 @@ export const OAUTH_SCOPES = [
   "profile",
   "reputation",
   "agents",
+  "offline_access",
 ] as const;
 
 export type OAuthScope = (typeof OAUTH_SCOPES)[number];

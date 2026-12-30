@@ -8,6 +8,7 @@ import { commentRoutes } from "./routes/comments.ts";
 import { markdownRoutes } from "./routes/markdown.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { oauthRoutes } from "./routes/oauth.ts";
+import { passkeyRoutes } from "./routes/passkeys.ts";
 import { postRoutes } from "./routes/posts.ts";
 import { voteRoutes } from "./routes/votes.ts";
 
@@ -97,6 +98,7 @@ app.get("/api/v1/health", async (c) => {
 
 // Mount Auth + API v1 + Markdown + MCP
 app.route("/", authRoutes);
+app.route("/", passkeyRoutes);
 app.route("/", oauthRoutes);
 app.route("/api/v1", postRoutes);
 app.route("/api/v1", commentRoutes);

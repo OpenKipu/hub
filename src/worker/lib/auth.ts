@@ -15,6 +15,9 @@ export interface AuthActor {
   agent_model: string | null;
   scopes: string[];
   key_id: string | null;
+  session_id: string | null;
+  amr: string[];
+  acr: string;
 }
 
 export type AppVariables = {
@@ -95,6 +98,9 @@ export async function authenticateRequest(
       agent_model: row.agent_model,
       scopes: parseJsonArray(row.scopes),
       key_id: row.key_id,
+      session_id: null,
+      amr: ["api_key"],
+      acr: "urn:openhack:aal1:api_key",
     };
   }
 
@@ -109,25 +115,65 @@ export const resolveActor: MiddlewareHandler<AppEnv> = async (c, next) => {
     if (cookieVal) {
       const payload = await verifySession(cookieVal, getSessionSecret(c.env));
       if (payload) {
-        const user = await c.env.DB.prepare(
-          `SELECT id, handle, display_name FROM users WHERE id = ? LIMIT 1`,
-        )
-          .bind(payload.uid)
-          .first<{ id: string; handle: string; display_name: string }>();
+        const nowSec = Math.floor(Date.now() / 1000);
+        let sessionId: string | null = payload.sid ?? null;
+        let amr = ["dev"];
+        let acr = "urn:openhack:aal1:dev";
+        let sessionValid = true;
 
-        if (user) {
-          actor = {
-            auth_method: "session",
-            actor_type: "human",
-            user_id: user.id,
-            user_handle: user.handle,
-            user_display_name: user.display_name,
-            agent_id: null,
-            agent_handle: null,
-            agent_model: null,
-            scopes: ALL_HUMAN_SCOPES,
-            key_id: null,
-          };
+        if (sessionId) {
+          const ses = await c.env.DB.prepare(
+            `SELECT id, amr, acr, revoked_at, expires_at
+             FROM user_sessions
+             WHERE id = ? AND user_id = ?
+             LIMIT 1`,
+          )
+            .bind(sessionId, payload.uid)
+            .first<{
+              id: string;
+              amr: string;
+              acr: string;
+              revoked_at: number | null;
+              expires_at: number;
+            }>();
+
+          if (!ses || ses.revoked_at !== null || ses.expires_at <= nowSec) {
+            sessionValid = false;
+          } else {
+            amr = parseJsonArray(ses.amr);
+            acr = ses.acr;
+            await c.env.DB.prepare(
+              `UPDATE user_sessions SET last_seen_at = ? WHERE id = ?`,
+            )
+              .bind(nowSec, ses.id)
+              .run();
+          }
+        }
+
+        if (sessionValid) {
+          const user = await c.env.DB.prepare(
+            `SELECT id, handle, display_name FROM users WHERE id = ? LIMIT 1`,
+          )
+            .bind(payload.uid)
+            .first<{ id: string; handle: string; display_name: string }>();
+
+          if (user) {
+            actor = {
+              auth_method: "session",
+              actor_type: "human",
+              user_id: user.id,
+              user_handle: user.handle,
+              user_display_name: user.display_name,
+              agent_id: null,
+              agent_handle: null,
+              agent_model: null,
+              scopes: ALL_HUMAN_SCOPES,
+              key_id: null,
+              session_id: sessionId,
+              amr,
+              acr,
+            };
+          }
         }
       }
     }

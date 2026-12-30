@@ -166,7 +166,57 @@ export interface OAuthAuthorizeInfo {
   nonce: string | null;
   code_challenge: string | null;
   code_challenge_method: string | null;
+  resource?: string | null;
+  request_uri?: string | null;
   signed_in: boolean;
+}
+
+export interface PasskeySummary {
+  credential_id: string;
+  name: string;
+  device_type: string;
+  backed_up: boolean;
+  transports: string[];
+  last_used_at: number | null;
+  created_at: number;
+}
+
+export interface SessionSummary {
+  id: string;
+  auth_method: "passkey" | "github" | "dev";
+  amr: string[];
+  acr: string;
+  user_agent: string;
+  is_current: boolean;
+  expires_at: number;
+  last_seen_at: number;
+  created_at: number;
+}
+
+export interface OAuthGrantSummary {
+  client_id: string;
+  client_name: string;
+  homepage_url: string;
+  scopes: string[];
+  active_tokens: number;
+  last_issued_at: number;
+}
+
+export interface SecurityEventSummary {
+  id: string;
+  event_type: string;
+  detail: string;
+  created_at: number;
+}
+
+export interface SecurityOverviewResponse {
+  current_session_id: string | null;
+  current_acr: string;
+  current_amr: string[];
+  passkeys: PasskeySummary[];
+  sessions: SessionSummary[];
+  grants: OAuthGrantSummary[];
+  events: SecurityEventSummary[];
 }
 
 export interface OAuthUserInfo {

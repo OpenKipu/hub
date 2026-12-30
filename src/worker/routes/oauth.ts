@@ -8,6 +8,7 @@ import type {
 } from "../../shared/types.ts";
 import {
   createOAuthClientSchema,
+  dcrRegisterSchema,
   formatZodError,
   oauthDecisionSchema,
 } from "../../shared/validation.ts";
@@ -20,11 +21,15 @@ import {
 } from "../lib/crypto.ts";
 import { listPublicJwks, signIdToken, verifyPkceS256 } from "../lib/oidc.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
+import { logSecurityEvent } from "../lib/sessions.ts";
 
 export const oauthRoutes = new Hono<AppEnv>();
 
 const CODE_TTL_SEC = 300;
+const PAR_TTL_SEC = 90;
 const ACCESS_TOKEN_TTL_SEC = 3600;
+const REFRESH_TOKEN_TTL_SEC = 60 * 60 * 24 * 30;
+const DCR_OWNER_USER_ID = "usr_dcr_registry";
 
 interface OAuthClientRow {
   id: string;
@@ -37,6 +42,18 @@ interface OAuthClientRow {
   redirect_uris: string;
   allowed_scopes: string;
   created_at: number;
+}
+
+interface ParParams {
+  client_id: string;
+  redirect_uri: string;
+  response_type: string;
+  scope: string;
+  state: string | null;
+  nonce: string | null;
+  code_challenge: string | null;
+  code_challenge_method: string | null;
+  resource: string | null;
 }
 
 function generatePrefixedToken(prefix: string, bytesLen = 24): string {
@@ -66,7 +83,6 @@ function isAllowedRedirectUri(
 ): boolean {
   const registered = parseJsonArray(client.redirect_uris);
   if (registered.includes(redirectUri)) return true;
-  // Built-in playground client always accepts same-origin /oauth/demo
   if (client.id === "oh_app_demo" && redirectUri === `${origin}/oauth/demo`) {
     return true;
   }
@@ -114,6 +130,30 @@ function parseBasicAuth(header: string | undefined): { id: string; secret: strin
   } catch {
     return null;
   }
+}
+
+async function authenticateClient(
+  env: Env,
+  clientId: string,
+  clientSecret: string,
+): Promise<{ ok: true; client: OAuthClientRow } | { ok: false; error: string }> {
+  if (!clientId) return { ok: false, error: "Missing client_id." };
+  const client = await env.DB.prepare(
+    `SELECT * FROM oauth_clients WHERE id = ? LIMIT 1`,
+  )
+    .bind(clientId)
+    .first<OAuthClientRow>();
+  if (!client) return { ok: false, error: "Unknown client_id." };
+
+  if (client.client_type === "confidential") {
+    if (!clientSecret || !client.client_secret_hash) {
+      return { ok: false, error: "Missing client_secret." };
+    }
+    const providedHash = await sha256Hex(clientSecret);
+    const valid = await timingSafeEqualStrings(providedHash, client.client_secret_hash);
+    if (!valid) return { ok: false, error: "Invalid client_secret." };
+  }
+  return { ok: true, client };
 }
 
 async function loadUserClaims(
@@ -183,44 +223,77 @@ async function loadUserClaims(
   return claims;
 }
 
-// --- OIDC Discovery & JWKS ---
+function buildAuthServerMetadata(origin: string) {
+  return {
+    issuer: origin,
+    authorization_endpoint: `${origin}/oauth/authorize`,
+    pushed_authorization_request_endpoint: `${origin}/oauth/par`,
+    token_endpoint: `${origin}/oauth/token`,
+    userinfo_endpoint: `${origin}/oauth/userinfo`,
+    introspection_endpoint: `${origin}/oauth/introspect`,
+    revocation_endpoint: `${origin}/oauth/revoke`,
+    registration_endpoint: `${origin}/oauth/register`,
+    jwks_uri: `${origin}/.well-known/jwks.json`,
+    response_types_supported: ["code"],
+    grant_types_supported: ["authorization_code", "refresh_token"],
+    subject_types_supported: ["public"],
+    id_token_signing_alg_values_supported: ["ES256"],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: [
+      "client_secret_post",
+      "client_secret_basic",
+      "none",
+    ],
+    acr_values_supported: [
+      "urn:openhack:aal2:passkey",
+      "urn:openhack:aal1:federated",
+      "urn:openhack:aal1:dev",
+    ],
+    scopes_supported: [...OAUTH_SCOPES],
+    claims_supported: [
+      "sub",
+      "iss",
+      "aud",
+      "iat",
+      "exp",
+      "nonce",
+      "amr",
+      "acr",
+      "preferred_username",
+      "name",
+      "github_login",
+      "verified_human",
+      "karma",
+      "oss_projects",
+      "accepted_proposals",
+      "agents",
+    ],
+  };
+}
+
+// --- OIDC / OAuth 2.1 Discovery & JWKS ---
 oauthRoutes.get("/.well-known/openid-configuration", (c) => {
+  return c.json(buildAuthServerMetadata(new URL(c.req.url).origin), 200, {
+    "Cache-Control": "public, max-age=300",
+  });
+});
+
+// RFC 8414 OAuth 2.0 Authorization Server Metadata (used by MCP clients & OAuth 2.1 SDKs)
+oauthRoutes.get("/.well-known/oauth-authorization-server", (c) => {
+  return c.json(buildAuthServerMetadata(new URL(c.req.url).origin), 200, {
+    "Cache-Control": "public, max-age=300",
+  });
+});
+
+// RFC 9728 OAuth 2.0 Protected Resource Metadata (MCP endpoint)
+oauthRoutes.get("/.well-known/oauth-protected-resource", (c) => {
   const origin = new URL(c.req.url).origin;
   return c.json(
     {
-      issuer: origin,
-      authorization_endpoint: `${origin}/oauth/authorize`,
-      token_endpoint: `${origin}/oauth/token`,
-      userinfo_endpoint: `${origin}/oauth/userinfo`,
-      revocation_endpoint: `${origin}/oauth/revoke`,
-      jwks_uri: `${origin}/.well-known/jwks.json`,
-      response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code"],
-      subject_types_supported: ["public"],
-      id_token_signing_alg_values_supported: ["ES256"],
-      code_challenge_methods_supported: ["S256"],
-      token_endpoint_auth_methods_supported: [
-        "client_secret_post",
-        "client_secret_basic",
-        "none",
-      ],
-      scopes_supported: [...OAUTH_SCOPES],
-      claims_supported: [
-        "sub",
-        "iss",
-        "aud",
-        "iat",
-        "exp",
-        "nonce",
-        "preferred_username",
-        "name",
-        "github_login",
-        "verified_human",
-        "karma",
-        "oss_projects",
-        "accepted_proposals",
-        "agents",
-      ],
+      resource: `${origin}/mcp`,
+      authorization_servers: [origin],
+      scopes_supported: ["openid", "profile", "reputation", "agents"],
+      bearer_methods_supported: ["header"],
     },
     200,
     { "Cache-Control": "public, max-age=300" },
@@ -230,6 +303,131 @@ oauthRoutes.get("/.well-known/openid-configuration", (c) => {
 oauthRoutes.get("/.well-known/jwks.json", async (c) => {
   const jwks = await listPublicJwks(c.env);
   return c.json(jwks, 200, { "Cache-Control": "public, max-age=300" });
+});
+
+// --- RFC 7591 Dynamic Client Registration (DCR) ---
+oauthRoutes.post("/oauth/register", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = dcrRegisterSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_client_metadata", error_description: formatZodError(parsed.error) },
+      400,
+    );
+  }
+
+  const data = parsed.data;
+  const authMethod = data.token_endpoint_auth_method;
+  const clientType: OAuthClientType = authMethod === "none" ? "public" : "confidential";
+  const clientId = randomId("oh_app", 6);
+  let plaintextSecret: string | null = null;
+  let secretHash: string | null = null;
+  if (clientType === "confidential") {
+    plaintextSecret = generatePrefixedToken("oh_sec_", 24);
+    secretHash = await sha256Hex(plaintextSecret);
+  }
+
+  const allowedSet = new Set<string>(OAUTH_SCOPES);
+  const requestedScopes = (data.scope ?? "openid profile reputation agents offline_access")
+    .split(/\s+/)
+    .filter((s) => allowedSet.has(s));
+  const scopes =
+    requestedScopes.length > 0 ? Array.from(new Set(requestedScopes)) : ["openid", "profile"];
+  const nowSec = Math.floor(Date.now() / 1000);
+  const homepageUrl = data.client_uri ?? new URL(data.redirect_uris[0]).origin;
+
+  await c.env.DB.prepare(
+    `INSERT INTO oauth_clients (
+       id, owner_user_id, name, description, homepage_url, client_type,
+       client_secret_hash, redirect_uris, allowed_scopes, created_at
+     ) VALUES (?, ?, ?, 'Registered dynamically via RFC 7591', ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      clientId,
+      DCR_OWNER_USER_ID,
+      sanitizeText(data.client_name),
+      homepageUrl,
+      clientType,
+      secretHash,
+      JSON.stringify(data.redirect_uris),
+      JSON.stringify(scopes),
+      nowSec,
+    )
+    .run();
+
+  return c.json(
+    {
+      client_id: clientId,
+      ...(plaintextSecret ? { client_secret: plaintextSecret, client_secret_expires_at: 0 } : {}),
+      client_id_issued_at: nowSec,
+      client_name: sanitizeText(data.client_name),
+      client_uri: homepageUrl,
+      redirect_uris: data.redirect_uris,
+      token_endpoint_auth_method: authMethod,
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      scope: scopes.join(" "),
+    },
+    201,
+  );
+});
+
+// --- RFC 9126 Pushed Authorization Requests (PAR) ---
+oauthRoutes.post("/oauth/par", async (c) => {
+  const params = await parseTokenBody(c.req.raw);
+  const basic = parseBasicAuth(c.req.header("Authorization"));
+  const clientId = params.client_id ?? basic?.id ?? "";
+  const clientSecret = params.client_secret ?? basic?.secret ?? "";
+  const origin = new URL(c.req.url).origin;
+
+  const authRes = await authenticateClient(c.env, clientId, clientSecret);
+  if (!authRes.ok) {
+    return c.json({ error: "invalid_client", error_description: authRes.error }, 401);
+  }
+  const { client } = authRes;
+
+  const responseType = params.response_type ?? "code";
+  const redirectUri = params.redirect_uri ?? "";
+  const codeChallenge = params.code_challenge ?? null;
+  const codeChallengeMethod = params.code_challenge_method ?? null;
+
+  if (responseType !== "code") {
+    return c.json({ error: "invalid_request", error_description: "Only response_type=code is supported." }, 400);
+  }
+  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri, origin)) {
+    return c.json({ error: "invalid_request", error_description: "Invalid or unregistered redirect_uri." }, 400);
+  }
+  if (client.client_type === "public" && (!codeChallenge || codeChallengeMethod !== "S256")) {
+    return c.json(
+      { error: "invalid_request", error_description: "Public clients require PKCE S256." },
+      400,
+    );
+  }
+
+  const requestUri = `urn:ietf:params:oauth:request_uri:${generatePrefixedToken("par_", 16)}`;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const parParams: ParParams = {
+    client_id: client.id,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: params.scope ?? "openid profile",
+    state: params.state ?? null,
+    nonce: params.nonce ?? null,
+    code_challenge: codeChallenge,
+    code_challenge_method: codeChallenge ? "S256" : null,
+    resource: params.resource ?? null,
+  };
+
+  await c.env.DB.prepare(
+    `INSERT INTO oauth_par_requests (request_uri, client_id, params_json, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  )
+    .bind(requestUri, client.id, JSON.stringify(parParams), nowSec + PAR_TTL_SEC, nowSec)
+    .run();
+
+  return c.json({ request_uri: requestUri, expires_in: PAR_TTL_SEC }, 201, {
+    "Cache-Control": "no-store",
+  });
 });
 
 // --- OAuth App Management (Human owner) ---
@@ -328,18 +526,56 @@ oauthRoutes.delete("/api/v1/oauth/clients/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+async function loadParParams(
+  env: Env,
+  requestUri: string,
+): Promise<ParParams | null> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare(
+    `SELECT params_json FROM oauth_par_requests
+     WHERE request_uri = ? AND used_at IS NULL AND expires_at > ?
+     LIMIT 1`,
+  )
+    .bind(requestUri, nowSec)
+    .first<{ params_json: string }>();
+  if (!row) return null;
+  try {
+    return JSON.parse(row.params_json) as ParParams;
+  } catch {
+    return null;
+  }
+}
+
 // --- Authorize Info & User Consent Decision ---
 oauthRoutes.get("/api/v1/oauth/authorize-info", async (c) => {
-  const clientId = c.req.query("client_id") ?? "";
-  const redirectUri = c.req.query("redirect_uri") ?? "";
-  const responseType = c.req.query("response_type") ?? "code";
-  const scope = c.req.query("scope");
-  const state = c.req.query("state") ?? null;
-  const nonce = c.req.query("nonce") ?? null;
-  const codeChallenge = c.req.query("code_challenge") ?? null;
-  const codeChallengeMethod = c.req.query("code_challenge_method") ?? null;
-  const origin = new URL(c.req.url).origin;
+  const requestUri = c.req.query("request_uri") ?? null;
+  let clientId = c.req.query("client_id") ?? "";
+  let redirectUri = c.req.query("redirect_uri") ?? "";
+  let responseType = c.req.query("response_type") ?? "code";
+  let scope = c.req.query("scope");
+  let state = c.req.query("state") ?? null;
+  let nonce = c.req.query("nonce") ?? null;
+  let codeChallenge = c.req.query("code_challenge") ?? null;
+  let codeChallengeMethod = c.req.query("code_challenge_method") ?? null;
+  let resource = c.req.query("resource") ?? null;
 
+  if (requestUri) {
+    const par = await loadParParams(c.env, requestUri);
+    if (!par) {
+      return c.json({ error: "PAR request_uri expired, used, or unknown." }, 400);
+    }
+    clientId = par.client_id;
+    redirectUri = par.redirect_uri;
+    responseType = par.response_type;
+    scope = par.scope;
+    state = par.state;
+    nonce = par.nonce;
+    codeChallenge = par.code_challenge;
+    codeChallengeMethod = par.code_challenge_method;
+    resource = par.resource;
+  }
+
+  const origin = new URL(c.req.url).origin;
   if (responseType !== "code") {
     return c.json({ error: "Unsupported response_type. Only 'code' is supported." }, 400);
   }
@@ -381,6 +617,8 @@ oauthRoutes.get("/api/v1/oauth/authorize-info", async (c) => {
     nonce,
     code_challenge: codeChallenge,
     code_challenge_method: codeChallenge ? "S256" : null,
+    resource,
+    request_uri: requestUri,
     signed_in: actor !== null && actor.actor_type === "human",
   };
   return c.json(info);
@@ -396,95 +634,41 @@ oauthRoutes.post("/api/v1/oauth/authorize", async (c) => {
     return c.json({ error: formatZodError(parsed.error) }, 400);
   }
 
-  const data = parsed.data;
-  const origin = new URL(c.req.url).origin;
-  const client = await c.env.DB.prepare(
-    `SELECT * FROM oauth_clients WHERE id = ? LIMIT 1`,
-  )
-    .bind(data.client_id)
-    .first<OAuthClientRow>();
-
-  if (!client) {
-    return c.json({ error: "Unknown client_id" }, 404);
-  }
-  if (!isAllowedRedirectUri(client, data.redirect_uri, origin)) {
-    return c.json({ error: "Invalid or unregistered redirect_uri" }, 400);
-  }
-  if (
-    client.client_type === "public" &&
-    (!data.code_challenge || data.code_challenge_method !== "S256")
-  ) {
-    return c.json(
-      { error: "Public OAuth clients must use PKCE (code_challenge with S256)." },
-      400,
-    );
-  }
-
-  const redirect = new URL(data.redirect_uri);
-  if (data.state) redirect.searchParams.set("state", data.state);
-
-  if (data.decision === "deny") {
-    redirect.searchParams.set("error", "access_denied");
-    return c.json({ redirect_to: redirect.toString() });
-  }
-
-  const scopes = resolveScopes(client, data.scope);
-  const code = generatePrefixedToken("oh_code_", 24);
-  const codeHash = await sha256Hex(code);
   const nowSec = Math.floor(Date.now() / 1000);
+  let data = parsed.data;
+  let clientId = data.client_id ?? "";
+  let redirectUri = data.redirect_uri ?? "";
+  let scope = data.scope;
+  let state = data.state;
+  let nonce = data.nonce;
+  let codeChallenge = data.code_challenge;
+  let codeChallengeMethod = data.code_challenge_method;
+  let resource = data.resource;
 
-  await c.env.DB.prepare(
-    `INSERT INTO oauth_codes (
-       code_hash, client_id, user_id, redirect_uri, scopes,
-       code_challenge, code_challenge_method, nonce, expires_at, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      codeHash,
-      client.id,
-      auth.user_id,
-      data.redirect_uri,
-      JSON.stringify(scopes),
-      data.code_challenge,
-      data.code_challenge ? "S256" : null,
-      data.nonce,
-      nowSec + CODE_TTL_SEC,
-      nowSec,
+  if (data.request_uri) {
+    const par = await loadParParams(c.env, data.request_uri);
+    if (!par) {
+      return c.json({ error: "PAR request_uri expired, used, or unknown." }, 400);
+    }
+    const consumePar = await c.env.DB.prepare(
+      `UPDATE oauth_par_requests SET used_at = ? WHERE request_uri = ? AND used_at IS NULL`,
     )
-    .run();
-
-  redirect.searchParams.set("code", code);
-  return c.json({ redirect_to: redirect.toString() });
-});
-
-// --- Token Exchange (RFC 6749 + OIDC + PKCE) ---
-oauthRoutes.post("/oauth/token", async (c) => {
-  const params = await parseTokenBody(c.req.raw);
-  const basic = parseBasicAuth(c.req.header("Authorization"));
-
-  const grantType = params.grant_type;
-  const code = params.code ?? "";
-  const redirectUri = params.redirect_uri ?? "";
-  const clientId = params.client_id ?? basic?.id ?? "";
-  const clientSecret = params.client_secret ?? basic?.secret ?? "";
-  const codeVerifier = params.code_verifier ?? "";
-
-  c.header("Cache-Control", "no-store");
-  c.header("Pragma", "no-cache");
-
-  if (grantType !== "authorization_code") {
-    return c.json(
-      { error: "unsupported_grant_type", error_description: "Only authorization_code is supported." },
-      400,
-    );
-  }
-  if (!code || !clientId || !redirectUri) {
-    return c.json(
-      { error: "invalid_request", error_description: "Missing code, client_id, or redirect_uri." },
-      400,
-    );
+      .bind(nowSec, data.request_uri)
+      .run();
+    if ((consumePar.meta?.changes ?? 0) === 0) {
+      return c.json({ error: "PAR request_uri already used." }, 400);
+    }
+    clientId = par.client_id;
+    redirectUri = par.redirect_uri;
+    scope = par.scope;
+    state = par.state;
+    nonce = par.nonce;
+    codeChallenge = par.code_challenge;
+    codeChallengeMethod = par.code_challenge_method;
+    resource = par.resource;
   }
 
+  const origin = new URL(c.req.url).origin;
   const client = await c.env.DB.prepare(
     `SELECT * FROM oauth_clients WHERE id = ? LIMIT 1`,
   )
@@ -492,127 +676,429 @@ oauthRoutes.post("/oauth/token", async (c) => {
     .first<OAuthClientRow>();
 
   if (!client) {
-    return c.json({ error: "invalid_client", error_description: "Unknown client_id." }, 401);
+    return c.json({ error: "Unknown client_id" }, 404);
+  }
+  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri, origin)) {
+    return c.json({ error: "Invalid or unregistered redirect_uri" }, 400);
+  }
+  if (
+    client.client_type === "public" &&
+    (!codeChallenge || codeChallengeMethod !== "S256")
+  ) {
+    return c.json(
+      { error: "Public OAuth clients must use PKCE (code_challenge with S256)." },
+      400,
+    );
   }
 
-  if (client.client_type === "confidential") {
-    if (!clientSecret || !client.client_secret_hash) {
-      return c.json(
-        { error: "invalid_client", error_description: "Missing client_secret." },
-        401,
-      );
-    }
-    const providedHash = await sha256Hex(clientSecret);
-    const validSecret = await timingSafeEqualStrings(providedHash, client.client_secret_hash);
-    if (!validSecret) {
-      return c.json(
-        { error: "invalid_client", error_description: "Invalid client_secret." },
-        401,
-      );
-    }
+  const redirect = new URL(redirectUri);
+  if (state) redirect.searchParams.set("state", state);
+
+  if (data.decision === "deny") {
+    redirect.searchParams.set("error", "access_denied");
+    return c.json({ redirect_to: redirect.toString() });
   }
 
+  const scopes = resolveScopes(client, scope);
+  const code = generatePrefixedToken("oh_code_", 24);
   const codeHash = await sha256Hex(code);
-  const nowSec = Math.floor(Date.now() / 1000);
-  const codeRow = await c.env.DB.prepare(
-    `SELECT * FROM oauth_codes WHERE code_hash = ? LIMIT 1`,
-  )
-    .bind(codeHash)
-    .first<{
-      code_hash: string;
-      client_id: string;
-      user_id: string;
-      redirect_uri: string;
-      scopes: string;
-      code_challenge: string | null;
-      code_challenge_method: string | null;
-      nonce: string | null;
-      expires_at: number;
-      used_at: number | null;
-    }>();
-
-  if (!codeRow || codeRow.used_at !== null || codeRow.expires_at <= nowSec) {
-    return c.json(
-      { error: "invalid_grant", error_description: "Authorization code invalid, used, or expired." },
-      400,
-    );
-  }
-  if (codeRow.client_id !== client.id || codeRow.redirect_uri !== redirectUri) {
-    return c.json(
-      { error: "invalid_grant", error_description: "client_id or redirect_uri mismatch." },
-      400,
-    );
-  }
-
-  if (codeRow.code_challenge || client.client_type === "public") {
-    if (!codeRow.code_challenge || !codeVerifier) {
-      return c.json(
-        { error: "invalid_grant", error_description: "Missing PKCE code_verifier." },
-        400,
-      );
-    }
-    const pkceOk = await verifyPkceS256(codeVerifier, codeRow.code_challenge);
-    if (!pkceOk) {
-      return c.json(
-        { error: "invalid_grant", error_description: "PKCE verification failed." },
-        400,
-      );
-    }
-  }
-
-  // Mark code used atomically
-  const mark = await c.env.DB.prepare(
-    `UPDATE oauth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL`,
-  )
-    .bind(nowSec, codeHash)
-    .run();
-  if ((mark.meta?.changes ?? 0) === 0) {
-    return c.json(
-      { error: "invalid_grant", error_description: "Authorization code already consumed." },
-      400,
-    );
-  }
-
-  const scopes = parseJsonArray(codeRow.scopes);
-  const accessToken = generatePrefixedToken("oh_oat_", 24);
-  const tokenHash = await sha256Hex(accessToken);
 
   await c.env.DB.prepare(
-    `INSERT INTO oauth_tokens (token_hash, client_id, user_id, scopes, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO oauth_codes (
+       code_hash, client_id, user_id, redirect_uri, scopes,
+       code_challenge, code_challenge_method, nonce, resource, amr, acr, expires_at, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
-      tokenHash,
+      codeHash,
       client.id,
-      codeRow.user_id,
+      auth.user_id,
+      redirectUri,
       JSON.stringify(scopes),
-      nowSec + ACCESS_TOKEN_TTL_SEC,
+      codeChallenge,
+      codeChallenge ? "S256" : null,
+      nonce,
+      resource,
+      JSON.stringify(auth.amr),
+      auth.acr,
+      nowSec + CODE_TTL_SEC,
       nowSec,
     )
     .run();
 
-  const responsePayload: Record<string, unknown> = {
+  await logSecurityEvent(
+    c.env,
+    auth.user_id,
+    "oauth_approved",
+    `Authorized "${client.name}" (${scopes.join(" ")})`,
+  );
+
+  redirect.searchParams.set("code", code);
+  return c.json({ redirect_to: redirect.toString() });
+});
+
+async function issueTokenSet(
+  env: Env,
+  origin: string,
+  opts: {
+    clientId: string;
+    userId: string;
+    scopes: string[];
+    resource: string | null;
+    amr: string[];
+    acr: string;
+    nonce?: string | null;
+    familyId: string;
+    issueRefresh: boolean;
+  },
+): Promise<Record<string, unknown>> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const accessToken = generatePrefixedToken("oh_oat_", 24);
+  const accessHash = await sha256Hex(accessToken);
+
+  const stmts: D1PreparedStatement[] = [
+    env.DB.prepare(
+      `INSERT INTO oauth_tokens (token_hash, client_id, user_id, scopes, resource, family_id, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      accessHash,
+      opts.clientId,
+      opts.userId,
+      JSON.stringify(opts.scopes),
+      opts.resource,
+      opts.familyId,
+      nowSec + ACCESS_TOKEN_TTL_SEC,
+      nowSec,
+    ),
+  ];
+
+  let refreshToken: string | null = null;
+  if (opts.issueRefresh) {
+    refreshToken = generatePrefixedToken("oh_rt_", 24);
+    const rtHash = await sha256Hex(refreshToken);
+    stmts.push(
+      env.DB.prepare(
+        `INSERT INTO oauth_refresh_tokens (
+           token_hash, family_id, client_id, user_id, scopes, resource, amr, acr, expires_at, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        rtHash,
+        opts.familyId,
+        opts.clientId,
+        opts.userId,
+        JSON.stringify(opts.scopes),
+        opts.resource,
+        JSON.stringify(opts.amr),
+        opts.acr,
+        nowSec + REFRESH_TOKEN_TTL_SEC,
+        nowSec,
+      ),
+    );
+  }
+
+  await env.DB.batch(stmts);
+
+  const payload: Record<string, unknown> = {
     access_token: accessToken,
     token_type: "Bearer",
     expires_in: ACCESS_TOKEN_TTL_SEC,
-    scope: scopes.join(" "),
+    scope: opts.scopes.join(" "),
+    ...(refreshToken ? { refresh_token: refreshToken } : {}),
   };
 
-  if (scopes.includes("openid")) {
-    const userClaims = await loadUserClaims(c.env, codeRow.user_id, scopes);
-    const origin = new URL(c.req.url).origin;
+  if (opts.scopes.includes("openid")) {
+    const userClaims = await loadUserClaims(env, opts.userId, opts.scopes);
+    const aud =
+      opts.resource && opts.resource !== opts.clientId
+        ? [opts.clientId, opts.resource]
+        : opts.clientId;
     const idTokenClaims: Record<string, unknown> = {
-      ...(userClaims ?? { sub: codeRow.user_id }),
+      ...(userClaims ?? { sub: opts.userId }),
       iss: origin,
-      aud: client.id,
+      aud,
       iat: nowSec,
       exp: nowSec + ACCESS_TOKEN_TTL_SEC,
-      ...(codeRow.nonce ? { nonce: codeRow.nonce } : {}),
+      amr: opts.amr,
+      acr: opts.acr,
+      ...(opts.nonce ? { nonce: opts.nonce } : {}),
     };
-    responsePayload.id_token = await signIdToken(c.env, idTokenClaims);
+    payload.id_token = await signIdToken(env, idTokenClaims);
   }
 
-  return c.json(responsePayload, 200);
+  return payload;
+}
+
+// --- Token Exchange (authorization_code + refresh_token with rotation & reuse detection) ---
+oauthRoutes.post("/oauth/token", async (c) => {
+  const params = await parseTokenBody(c.req.raw);
+  const basic = parseBasicAuth(c.req.header("Authorization"));
+
+  const grantType = params.grant_type;
+  const clientId = params.client_id ?? basic?.id ?? "";
+  const clientSecret = params.client_secret ?? basic?.secret ?? "";
+  const origin = new URL(c.req.url).origin;
+
+  c.header("Cache-Control", "no-store");
+  c.header("Pragma", "no-cache");
+
+  if (grantType === "authorization_code") {
+    const code = params.code ?? "";
+    const redirectUri = params.redirect_uri ?? "";
+    const codeVerifier = params.code_verifier ?? "";
+
+    if (!code || !clientId || !redirectUri) {
+      return c.json(
+        { error: "invalid_request", error_description: "Missing code, client_id, or redirect_uri." },
+        400,
+      );
+    }
+
+    const authRes = await authenticateClient(c.env, clientId, clientSecret);
+    if (!authRes.ok) {
+      return c.json({ error: "invalid_client", error_description: authRes.error }, 401);
+    }
+    const { client } = authRes;
+
+    const codeHash = await sha256Hex(code);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const codeRow = await c.env.DB.prepare(
+      `SELECT * FROM oauth_codes WHERE code_hash = ? LIMIT 1`,
+    )
+      .bind(codeHash)
+      .first<{
+        code_hash: string;
+        client_id: string;
+        user_id: string;
+        redirect_uri: string;
+        scopes: string;
+        code_challenge: string | null;
+        code_challenge_method: string | null;
+        nonce: string | null;
+        resource: string | null;
+        amr: string;
+        acr: string;
+        expires_at: number;
+        used_at: number | null;
+      }>();
+
+    if (!codeRow || codeRow.used_at !== null || codeRow.expires_at <= nowSec) {
+      return c.json(
+        { error: "invalid_grant", error_description: "Authorization code invalid, used, or expired." },
+        400,
+      );
+    }
+    if (codeRow.client_id !== client.id || codeRow.redirect_uri !== redirectUri) {
+      return c.json(
+        { error: "invalid_grant", error_description: "client_id or redirect_uri mismatch." },
+        400,
+      );
+    }
+
+    if (codeRow.code_challenge || client.client_type === "public") {
+      if (!codeRow.code_challenge || !codeVerifier) {
+        return c.json(
+          { error: "invalid_grant", error_description: "Missing PKCE code_verifier." },
+          400,
+        );
+      }
+      const pkceOk = await verifyPkceS256(codeVerifier, codeRow.code_challenge);
+      if (!pkceOk) {
+        return c.json(
+          { error: "invalid_grant", error_description: "PKCE verification failed." },
+          400,
+        );
+      }
+    }
+
+    const mark = await c.env.DB.prepare(
+      `UPDATE oauth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL`,
+    )
+      .bind(nowSec, codeHash)
+      .run();
+    if ((mark.meta?.changes ?? 0) === 0) {
+      return c.json(
+        { error: "invalid_grant", error_description: "Authorization code already consumed." },
+        400,
+      );
+    }
+
+    const scopes = parseJsonArray(codeRow.scopes);
+    const familyId = randomId("fam", 8);
+    const payload = await issueTokenSet(c.env, origin, {
+      clientId: client.id,
+      userId: codeRow.user_id,
+      scopes,
+      resource: codeRow.resource,
+      amr: parseJsonArray(codeRow.amr),
+      acr: codeRow.acr,
+      nonce: codeRow.nonce,
+      familyId,
+      issueRefresh: scopes.includes("offline_access"),
+    });
+    return c.json(payload, 200);
+  }
+
+  if (grantType === "refresh_token") {
+    const rawRt = params.refresh_token ?? "";
+    if (!rawRt || !clientId) {
+      return c.json(
+        { error: "invalid_request", error_description: "Missing refresh_token or client_id." },
+        400,
+      );
+    }
+
+    const authRes = await authenticateClient(c.env, clientId, clientSecret);
+    if (!authRes.ok) {
+      return c.json({ error: "invalid_client", error_description: authRes.error }, 401);
+    }
+    const { client } = authRes;
+
+    const rtHash = await sha256Hex(rawRt);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const rtRow = await c.env.DB.prepare(
+      `SELECT * FROM oauth_refresh_tokens WHERE token_hash = ? LIMIT 1`,
+    )
+      .bind(rtHash)
+      .first<{
+        token_hash: string;
+        family_id: string;
+        client_id: string;
+        user_id: string;
+        scopes: string;
+        resource: string | null;
+        amr: string;
+        acr: string;
+        rotated_at: number | null;
+        revoked_at: number | null;
+        expires_at: number;
+      }>();
+
+    if (!rtRow || rtRow.client_id !== client.id) {
+      return c.json(
+        { error: "invalid_grant", error_description: "Refresh token invalid." },
+        400,
+      );
+    }
+
+    // Reuse detection: revoke entire token family immediately!
+    if (rtRow.rotated_at !== null || rtRow.revoked_at !== null) {
+      await c.env.DB.batch([
+        c.env.DB.prepare(
+          `UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE family_id = ?`,
+        ).bind(nowSec, rtRow.family_id),
+        c.env.DB.prepare(
+          `UPDATE oauth_tokens SET revoked_at = ? WHERE family_id = ?`,
+        ).bind(nowSec, rtRow.family_id),
+      ]);
+      await logSecurityEvent(
+        c.env,
+        rtRow.user_id,
+        "refresh_reuse_detected",
+        `Revoked token family ${rtRow.family_id} for client ${client.id}`,
+      );
+      return c.json(
+        {
+          error: "invalid_grant",
+          error_description: "Refresh token reuse detected; session family revoked.",
+        },
+        400,
+      );
+    }
+
+    if (rtRow.expires_at <= nowSec) {
+      return c.json(
+        { error: "invalid_grant", error_description: "Refresh token expired." },
+        400,
+      );
+    }
+
+    const mark = await c.env.DB.prepare(
+      `UPDATE oauth_refresh_tokens SET rotated_at = ? WHERE token_hash = ? AND rotated_at IS NULL`,
+    )
+      .bind(nowSec, rtHash)
+      .run();
+    if ((mark.meta?.changes ?? 0) === 0) {
+      return c.json(
+        { error: "invalid_grant", error_description: "Refresh token already rotated." },
+        400,
+      );
+    }
+
+    const scopes = parseJsonArray(rtRow.scopes);
+    const payload = await issueTokenSet(c.env, origin, {
+      clientId: client.id,
+      userId: rtRow.user_id,
+      scopes,
+      resource: rtRow.resource,
+      amr: parseJsonArray(rtRow.amr),
+      acr: rtRow.acr,
+      familyId: rtRow.family_id,
+      issueRefresh: true,
+    });
+    return c.json(payload, 200);
+  }
+
+  return c.json(
+    {
+      error: "unsupported_grant_type",
+      error_description: "Supported grants: authorization_code, refresh_token.",
+    },
+    400,
+  );
+});
+
+// --- RFC 7662 Token Introspection ---
+oauthRoutes.post("/oauth/introspect", async (c) => {
+  const params = await parseTokenBody(c.req.raw);
+  const basic = parseBasicAuth(c.req.header("Authorization"));
+  const clientId = params.client_id ?? basic?.id ?? "";
+  const clientSecret = params.client_secret ?? basic?.secret ?? "";
+
+  const authRes = await authenticateClient(c.env, clientId, clientSecret);
+  if (!authRes.ok) {
+    return c.json({ error: "invalid_client", error_description: authRes.error }, 401);
+  }
+
+  const token = params.token ?? "";
+  if (!token) {
+    return c.json({ active: false }, 200);
+  }
+
+  const tokenHash = await sha256Hex(token);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const row = await c.env.DB.prepare(
+    `SELECT t.client_id, t.user_id, t.scopes, t.resource, t.expires_at, t.created_at, u.handle
+     FROM oauth_tokens t
+     JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ? AND t.revoked_at IS NULL AND t.expires_at > ?
+     LIMIT 1`,
+  )
+    .bind(tokenHash, nowSec)
+    .first<{
+      client_id: string;
+      user_id: string;
+      scopes: string;
+      resource: string | null;
+      expires_at: number;
+      created_at: number;
+      handle: string;
+    }>();
+
+  if (!row) {
+    return c.json({ active: false }, 200);
+  }
+
+  return c.json({
+    active: true,
+    sub: row.user_id,
+    username: row.handle,
+    scope: parseJsonArray(row.scopes).join(" "),
+    client_id: row.client_id,
+    aud: row.resource ?? row.client_id,
+    iat: row.created_at,
+    exp: row.expires_at,
+    token_type: "Bearer",
+  });
 });
 
 // --- UserInfo (OIDC Core) ---
@@ -654,14 +1140,20 @@ oauthRoutes.post("/oauth/revoke", async (c) => {
   if (token) {
     const tokenHash = await sha256Hex(token);
     const nowSec = Math.floor(Date.now() / 1000);
-    await c.env.DB.prepare(`UPDATE oauth_tokens SET revoked_at = ? WHERE token_hash = ?`)
-      .bind(nowSec, tokenHash)
-      .run();
+    await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE oauth_tokens SET revoked_at = ? WHERE token_hash = ?`).bind(
+        nowSec,
+        tokenHash,
+      ),
+      c.env.DB.prepare(
+        `UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE token_hash = ?`,
+      ).bind(nowSec, tokenHash),
+    ]);
   }
   return c.json({ revoked: true }, 200);
 });
 
-// Let SPA handle /oauth/authorize and /oauth/demo page navigations
+// SPA passthrough for browser pages under /oauth/*
 oauthRoutes.get("/oauth/authorize", async (_c, next) => {
   await next();
 });

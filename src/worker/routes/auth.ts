@@ -8,14 +8,13 @@ import {
   getSessionSecret,
   randomId,
   signOAuthState,
-  signSession,
   verifySession,
 } from "../lib/crypto.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
+import { createUserSession, logSecurityEvent, SESSION_TTL_SEC } from "../lib/sessions.ts";
 
 export const authRoutes = new Hono<AppEnv>();
 
-const SESSION_TTL_SEC = 60 * 60 * 24 * 14;
 const OAUTH_STATE_COOKIE = "oh_oauth_state";
 
 function isSecureRequest(url: string): boolean {
@@ -67,11 +66,15 @@ authRoutes.post("/auth/dev-login", async (c) => {
     };
   }
 
-  const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_SEC;
-  const token = await signSession(
-    { uid: user.id, handle: user.handle, exp },
-    getSessionSecret(c.env),
-  );
+  const { token } = await createUserSession(c.env, {
+    userId: user.id,
+    handle: user.handle,
+    authMethod: "dev",
+    amr: ["dev"],
+    acr: "urn:openhack:aal1:dev",
+    userAgent: c.req.header("User-Agent"),
+  });
+  await logSecurityEvent(c.env, user.id, "dev_login", `Signed in via @${user.handle}`);
 
   setCookie(c, SESSION_COOKIE_NAME, token, {
     httpOnly: true,
@@ -208,11 +211,15 @@ authRoutes.get("/auth/github/callback", async (c) => {
     user = { id, handle: finalHandle };
   }
 
-  const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_SEC;
-  const sessionToken = await signSession(
-    { uid: user.id, handle: user.handle, exp },
-    secret,
-  );
+  const { token: sessionToken } = await createUserSession(c.env, {
+    userId: user.id,
+    handle: user.handle,
+    authMethod: "github",
+    amr: ["fed"],
+    acr: "urn:openhack:aal1:federated",
+    userAgent: c.req.header("User-Agent"),
+  });
+  await logSecurityEvent(c.env, user.id, "github_login", "Signed in via GitHub OAuth");
   setCookie(c, SESSION_COOKIE_NAME, sessionToken, {
     httpOnly: true,
     sameSite: "Lax",
@@ -224,7 +231,14 @@ authRoutes.get("/auth/github/callback", async (c) => {
   return c.redirect("/", 302);
 });
 
-authRoutes.post("/auth/logout", (c) => {
+authRoutes.post("/auth/logout", async (c) => {
+  const actor = c.get("actor");
+  if (actor?.session_id) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    await c.env.DB.prepare(`UPDATE user_sessions SET revoked_at = ? WHERE id = ?`)
+      .bind(nowSec, actor.session_id)
+      .run();
+  }
   deleteCookie(c, SESSION_COOKIE_NAME, { path: "/" });
   return c.json({ ok: true });
 });

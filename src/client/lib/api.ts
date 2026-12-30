@@ -9,9 +9,11 @@ import type {
   OAuthAuthorizeInfo,
   OAuthClientSummary,
   OAuthClientType,
+  PasskeySummary,
   PostDetail,
   PostSummary,
   ProposalStatus,
+  SecurityOverviewResponse,
 } from "../../shared/types.ts";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -154,19 +156,98 @@ export function fetchOAuthAuthorizeInfo(search: string): Promise<OAuthAuthorizeI
 }
 
 export function submitOAuthDecision(payload: {
-  client_id: string;
-  redirect_uri: string;
+  client_id?: string;
+  redirect_uri?: string;
   scope: string;
   state: string | null;
   nonce: string | null;
   code_challenge: string | null;
   code_challenge_method: string | null;
+  resource?: string | null;
+  request_uri?: string | null;
   decision: "approve" | "deny";
 }) {
   return requestJson<{ redirect_to: string }>("/api/v1/oauth/authorize", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function passkeyRegisterOptions(payload: {
+  handle?: string;
+  display_name?: string;
+  name?: string;
+}) {
+  return requestJson<{ challenge_id: string; options: Record<string, unknown> }>(
+    "/auth/passkey/register/options",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function passkeyRegisterVerify(payload: {
+  challenge_id: string;
+  name?: string;
+  response: unknown;
+}) {
+  return requestJson<{
+    ok: boolean;
+    user: MeResponse["user"];
+    passkey: PasskeySummary;
+  }>("/auth/passkey/register/verify", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function passkeyLoginOptions(handle?: string) {
+  return requestJson<{ challenge_id: string; options: Record<string, unknown> }>(
+    "/auth/passkey/login/options",
+    {
+      method: "POST",
+      body: JSON.stringify(handle ? { handle } : {}),
+    },
+  );
+}
+
+export function passkeyLoginVerify(payload: {
+  challenge_id: string;
+  response: unknown;
+}) {
+  return requestJson<{ ok: boolean; user: MeResponse["user"] }>(
+    "/auth/passkey/login/verify",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function fetchSecurityOverview(): Promise<SecurityOverviewResponse> {
+  return requestJson<SecurityOverviewResponse>("/api/v1/security/overview");
+}
+
+export function deletePasskey(credentialId: string) {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/security/passkeys/${encodeURIComponent(credentialId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function revokeSession(sessionId: string) {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/security/sessions/${encodeURIComponent(sessionId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function revokeOAuthGrant(clientId: string) {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/security/grants/${encodeURIComponent(clientId)}`,
+    { method: "DELETE" },
+  );
 }
 
 export function buildGitHubIssueUrl(post: PostSummary, origin: string): string | null {

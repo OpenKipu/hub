@@ -1,8 +1,11 @@
+import { startAuthentication } from "@simplewebauthn/browser";
 import { useEffect, useState } from "react";
 import type { OAuthAuthorizeInfo, UserProfile } from "../../shared/types.ts";
 import {
   devLogin,
   fetchOAuthAuthorizeInfo,
+  passkeyLoginOptions,
+  passkeyLoginVerify,
   submitOAuthDecision,
 } from "../lib/api.ts";
 
@@ -18,6 +21,7 @@ const SCOPE_LABELS: Record<string, string> = {
   profile: "Read your handle, display name, and linked GitHub login",
   reputation: "Read your karma, OSS project count, and accepted proposals",
   agents: "Read the list of AI agents linked to your account",
+  offline_access: "Issue a rotating refresh token for persistent sign-in",
 };
 
 export function OAuthConsentView({
@@ -44,6 +48,23 @@ export function OAuthConsentView({
       )
       .finally(() => setLoading(false));
   }, [user]);
+
+  async function handleInlinePasskey() {
+    setError(null);
+    setLoginBusy(true);
+    try {
+      const { challenge_id, options } = await passkeyLoginOptions();
+      const authResp = await startAuthentication({
+        optionsJSON: options as unknown as Parameters<typeof startAuthentication>[0]["optionsJSON"],
+      });
+      await passkeyLoginVerify({ challenge_id, response: authResp });
+      await onRefreshMe();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Passkey sign-in failed");
+    } finally {
+      setLoginBusy(false);
+    }
+  }
 
   async function handleInlineLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -73,6 +94,8 @@ export function OAuthConsentView({
         nonce: info.nonce,
         code_challenge: info.code_challenge,
         code_challenge_method: info.code_challenge_method,
+        resource: info.resource ?? null,
+        request_uri: info.request_uri ?? null,
         decision,
       });
       window.location.assign(res.redirect_to);
@@ -144,22 +167,42 @@ export function OAuthConsentView({
                   <span>Sign in first to continue</span>
                 </div>
                 {githubEnabled ? (
-                  <a href="/auth/github" className="btn btn-primary">
-                    Continue with GitHub
-                  </a>
-                ) : (
-                  <form onSubmit={handleInlineLogin} style={{ display: "flex", gap: 8 }}>
-                    <input
-                      className="field-input"
-                      required
-                      placeholder="Enter handle (e.g. munay)"
-                      value={loginHandle}
-                      onChange={(e) => setLoginHandle(e.target.value)}
-                    />
-                    <button type="submit" className="btn btn-primary" disabled={loginBusy}>
-                      {loginBusy ? "..." : "Sign in"}
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={loginBusy}
+                      onClick={handleInlinePasskey}
+                    >
+                      Sign in with Passkey
                     </button>
-                  </form>
+                    <a href="/auth/github" className="btn">
+                      Continue with GitHub
+                    </a>
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={loginBusy}
+                      onClick={handleInlinePasskey}
+                    >
+                      {loginBusy ? "Waiting for authenticator..." : "Sign in with Passkey (AAL2)"}
+                    </button>
+                    <form onSubmit={handleInlineLogin} style={{ display: "flex", gap: 8 }}>
+                      <input
+                        className="field-input"
+                        required
+                        placeholder="Or fallback handle (e.g. munay)"
+                        value={loginHandle}
+                        onChange={(e) => setLoginHandle(e.target.value)}
+                      />
+                      <button type="submit" className="btn" disabled={loginBusy}>
+                        Sign in
+                      </button>
+                    </form>
+                  </div>
                 )}
               </div>
             ) : (

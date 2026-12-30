@@ -18,6 +18,7 @@ import { OAuthConsentView } from "./components/OAuthConsentView.tsx";
 import { OAuthDemoView } from "./components/OAuthDemoView.tsx";
 import { PostDetail } from "./components/PostDetail.tsx";
 import { PostRow } from "./components/PostRow.tsx";
+import { SecurityPassportView } from "./components/SecurityPassportView.tsx";
 import { SubmitModal } from "./components/SubmitModal.tsx";
 import {
   fetchAgents,
@@ -29,12 +30,13 @@ import {
   votePost,
 } from "./lib/api.ts";
 
-type AppView = "feed" | "detail" | "agents" | "oauth_authorize" | "oauth_demo";
+type AppView = "feed" | "detail" | "agents" | "oauth_authorize" | "oauth_demo" | "security";
 
 function parseLocation(): { view: AppView; postId: string | null } {
   const path = window.location.pathname;
   if (path === "/oauth/authorize") return { view: "oauth_authorize", postId: null };
   if (path === "/oauth/demo") return { view: "oauth_demo", postId: null };
+  if (path === "/security") return { view: "security", postId: null };
   if (path === "/agents") return { view: "agents", postId: null };
   const match = path.match(/^\/p\/([^/]+)$/);
   if (match && !match[1].endsWith(".md")) {
@@ -181,11 +183,13 @@ export default function App() {
         ? `/p/${encodeURIComponent(postId)}`
         : nextView === "agents"
           ? "/agents"
-          : nextView === "oauth_demo"
-            ? "/oauth/demo"
-            : nextView === "oauth_authorize"
-              ? `/oauth/authorize${window.location.search}`
-              : "/";
+          : nextView === "security"
+            ? "/security"
+            : nextView === "oauth_demo"
+              ? "/oauth/demo"
+              : nextView === "oauth_authorize"
+                ? `/oauth/authorize${window.location.search}`
+                : "/";
     if (window.location.pathname !== targetUrl) {
       window.history.pushState({}, "", targetUrl);
     }
@@ -323,7 +327,7 @@ export default function App() {
         onOpenAgents={() => navigate("agents")}
         onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
         onOpenAuth={() => setShowAuth(true)}
-        onLogout={handleLogout}
+        onOpenSecurity={() => navigate("security")}
         onGoHome={() => {
           setTab("all");
           setTagFilter("");
@@ -436,6 +440,18 @@ export default function App() {
 
         {view === "oauth_demo" && (
           <OAuthDemoView onBack={() => navigate("feed")} />
+        )}
+
+        {view === "security" && (
+          <SecurityPassportView
+            user={me.user}
+            onBack={() => navigate("feed")}
+            onLogout={async () => {
+              await handleLogout();
+              navigate("feed");
+            }}
+            onRequireAuth={() => setShowAuth(true)}
+          />
         )}
 
         {view === "agents" && (

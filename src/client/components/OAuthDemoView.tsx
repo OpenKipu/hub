@@ -77,6 +77,8 @@ export function OAuthDemoView({ onBack }: OAuthDemoViewProps) {
   const [jwtVerified, setJwtVerified] = useState<boolean | null>(null);
   const [jwtClaims, setJwtClaims] = useState<Record<string, unknown> | null>(null);
   const [jwtKid, setJwtKid] = useState<string | null>(null);
+  const [refreshToken, setRefreshToken] = useState<string | null>(null);
+  const [rotationCount, setRotationCount] = useState(0);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -123,6 +125,7 @@ export function OAuthDemoView({ onBack }: OAuthDemoViewProps) {
         });
         const tokenJson = (await tokenRes.json()) as {
           access_token?: string;
+          refresh_token?: string;
           id_token?: string;
           error?: string;
           error_description?: string;
@@ -130,6 +133,7 @@ export function OAuthDemoView({ onBack }: OAuthDemoViewProps) {
         if (!tokenRes.ok || !tokenJson.access_token) {
           throw new Error(tokenJson.error_description || tokenJson.error || "Token exchange failed");
         }
+        if (tokenJson.refresh_token) setRefreshToken(tokenJson.refresh_token);
 
         if (tokenJson.id_token) {
           const check = await verifyIdTokenWithJwks(tokenJson.id_token);
@@ -173,13 +177,48 @@ export function OAuthDemoView({ onBack }: OAuthDemoViewProps) {
       response_type: "code",
       client_id: "oh_app_demo",
       redirect_uri: `${window.location.origin}/oauth/demo`,
-      scope: "openid profile reputation agents",
+      scope: "openid profile reputation agents offline_access",
       state,
       nonce,
       code_challenge: challenge,
       code_challenge_method: "S256",
     });
     window.location.assign(`/oauth/authorize?${qs.toString()}`);
+  }
+
+  async function testRefreshRotation() {
+    if (!refreshToken) return;
+    setError(null);
+    try {
+      const res = await fetch("/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          client_id: "oh_app_demo",
+          refresh_token: refreshToken,
+        }),
+      });
+      const data = (await res.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        id_token?: string;
+        error_description?: string;
+      };
+      if (!res.ok || !data.refresh_token) {
+        throw new Error(data.error_description || "Refresh rotation failed");
+      }
+      setRefreshToken(data.refresh_token);
+      setRotationCount((n) => n + 1);
+      if (data.id_token) {
+        const check = await verifyIdTokenWithJwks(data.id_token);
+        setJwtVerified(check.verified);
+        setJwtClaims(check.claims);
+        setJwtKid(check.kid ?? null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Refresh failed");
+    }
   }
 
   return (
@@ -232,8 +271,19 @@ export function OAuthDemoView({ onBack }: OAuthDemoViewProps) {
         {jwtVerified !== null && (
           <div className={jwtVerified ? "success-banner" : "error-banner"} style={{ marginTop: 14 }}>
             {jwtVerified
-              ? `✓ ES256 ID Token signature verified client-side via /.well-known/jwks.json (kid: ${jwtKid ?? "active"})`
+              ? `✓ ES256 ID Token verified via /.well-known/jwks.json (kid: ${jwtKid ?? "active"}, acr: ${String(jwtClaims?.acr ?? "—")})`
               : "✗ ID Token signature verification FAILED"}
+          </div>
+        )}
+
+        {refreshToken && (
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10, flexWrap: "wrap" }}>
+            <button type="button" className="btn btn-sm btn-green" onClick={testRefreshRotation}>
+              Test Refresh Token Rotation ({rotationCount})
+            </button>
+            <span className="post-domain">
+              Reusing an old rotated token automatically revokes the whole family.
+            </span>
           </div>
         )}
 

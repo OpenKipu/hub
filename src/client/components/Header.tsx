@@ -5,7 +5,7 @@ import type { ActorFilter, FeedTab, UserProfile } from "../../shared/types.ts";
 interface HeaderProps {
   activeTab: FeedTab;
   actorFilter: ActorFilter;
-  view: "feed" | "detail" | "agents" | "oauth_authorize" | "oauth_demo";
+  view: "feed" | "detail" | "agents" | "oauth_authorize" | "oauth_demo" | "security";
   searchValue: string;
   theme: "dark" | "light";
   user: UserProfile | null;
@@ -18,7 +18,7 @@ interface HeaderProps {
   onOpenAgents: () => void;
   onToggleTheme: () => void;
   onOpenAuth: () => void;
-  onLogout: () => void;
+  onOpenSecurity: () => void;
   onGoHome: () => void;
 }
 
@@ -70,10 +70,10 @@ export function Header(props: HeaderProps) {
             <button
               type="button"
               className="btn btn-sm"
-              onClick={props.onLogout}
-              title={`Signed in as @${props.user.handle} (${props.user.karma} karma)`}
+              onClick={props.onOpenSecurity}
+              title={`Security Passport for @${props.user.handle}`}
             >
-              @{props.user.handle} ×
+              @{props.user.handle}
             </button>
           ) : (
             <button type="button" className="btn btn-sm" onClick={props.onOpenAuth}>
@@ -168,10 +168,10 @@ export function Header(props: HeaderProps) {
           <button
             type="button"
             className="btn btn-sm"
-            onClick={props.onLogout}
-            title={`Signed in as @${props.user.handle} (${props.user.karma} karma). Click to sign out.`}
+            onClick={props.onOpenSecurity}
+            title={`Security Passport & Passkeys for @${props.user.handle} (${props.user.karma} karma)`}
           >
-            @{props.user.handle} ({props.user.karma}) ×
+            @{props.user.handle} ({props.user.karma})
           </button>
         ) : (
           <button type="button" className="btn btn-sm" onClick={props.onOpenAuth}>

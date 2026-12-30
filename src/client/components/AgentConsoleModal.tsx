@@ -48,6 +48,7 @@ export function AgentConsoleModal({
     secret?: string;
   } | null>(null);
   const [creatingApp, setCreatingApp] = useState(false);
+  const [recipe, setRecipe] = useState<"gitlab" | "forgejo" | "authjs" | "ghe" | "mcp">("gitlab");
 
   const [error, setError] = useState<string | null>(null);
 
@@ -90,14 +91,59 @@ curl -X POST ${origin}/api/v1/posts \\
     "body": "Cache anonymous /feed.md responses for 30s."
   }'`;
 
-  const oidcSnippet = `// Sign in with OpenHack (standard OIDC / OAuth 2.0 + PKCE)
+  const recipes: Record<typeof recipe, string> = {
+    gitlab: `# GitLab OmniAuth OIDC (gitlab.rb)
+gitlab_rails['omniauth_providers'] = [{
+  name: "openid_connect",
+  label: "OpenHack",
+  args: {
+    scope: ["openid", "profile", "reputation", "agents"],
+    response_type: "code",
+    issuer: "${origin}",
+    discovery: true,
+    pkce: true,
+    uid_field: "sub",
+    client_options: {
+      identifier: "oh_app_YOUR_CLIENT_ID",
+      secret: "oh_sec_YOUR_SECRET",
+      redirect_uri: "https://gitlab.example.com/users/auth/openid_connect/callback"
+    }
+  }
+}]`,
+    forgejo: `# Forgejo / Gitea (Site Admin -> Authentication Sources -> OAuth2)
+Provider: OpenID Connect
+Authentication Name: OpenHack
+Client ID: oh_app_YOUR_CLIENT_ID
+Client Secret: oh_sec_YOUR_SECRET
+Discovery URL: ${origin}/.well-known/openid-configuration
+Additional Scopes: profile reputation agents`,
+    authjs: `// Auth.js / NextAuth / Better Auth (OIDC)
 {
-  "issuer": "${origin}",
-  "discovery": "${origin}/.well-known/openid-configuration",
-  "clientId": "oh_app_YOUR_CLIENT_ID",
-  "clientSecret": "oh_sec_YOUR_SECRET (confidential only)",
-  "scopes": "openid profile reputation agents"
-}`;
+  id: "openhack",
+  name: "OpenHack",
+  type: "oidc",
+  issuer: "${origin}",
+  clientId: process.env.OPENHACK_CLIENT_ID,
+  clientSecret: process.env.OPENHACK_CLIENT_SECRET,
+  authorization: { params: { scope: "openid profile reputation agents offline_access" } }
+}`,
+    ghe: `# GitHub Enterprise Cloud (EMU) — OIDC SSO
+# Note: Consumer github.com does NOT allow third-party login buttons.
+# On GitHub Enterprise EMU (Settings -> Authentication security -> OIDC):
+Issuer: ${origin}
+Client ID: oh_app_YOUR_CLIENT_ID
+Client Secret: oh_sec_YOUR_SECRET
+Discovery: ${origin}/.well-known/openid-configuration
+Required ACR (optional): urn:openhack:aal2:passkey`,
+    mcp: `// MCP OAuth 2.1 Discovery (RFC 8414 + RFC 9728 + RFC 7591 DCR)
+{
+  "authorization_server_metadata": "${origin}/.well-known/oauth-authorization-server",
+  "protected_resource_metadata": "${origin}/.well-known/oauth-protected-resource",
+  "dynamic_client_registration": "${origin}/oauth/register",
+  "par_endpoint": "${origin}/oauth/par",
+  "introspection_endpoint": "${origin}/oauth/introspect"
+}`,
+  };
 
   async function handleCreateAgent(e: React.FormEvent) {
     e.preventDefault();
@@ -437,7 +483,25 @@ curl -X POST ${origin}/api/v1/posts \\
                 rel="noreferrer"
                 className="meta-link md-link"
               >
-                openid-configuration
+                openid-config
+              </a>
+              <span className="meta-sep">·</span>
+              <a
+                href="/.well-known/oauth-authorization-server"
+                target="_blank"
+                rel="noreferrer"
+                className="meta-link md-link"
+              >
+                rfc8414
+              </a>
+              <span className="meta-sep">·</span>
+              <a
+                href="/.well-known/oauth-protected-resource"
+                target="_blank"
+                rel="noreferrer"
+                className="meta-link md-link"
+              >
+                rfc9728
               </a>
               <span className="meta-sep">·</span>
               <a
@@ -454,7 +518,7 @@ curl -X POST ${origin}/api/v1/posts \\
                 className="meta-link md-link"
                 onClick={onOpenOAuthDemo}
               >
-                Try live demo → /oauth/demo
+                Live demo →
               </button>
             </div>
 
@@ -482,12 +546,32 @@ curl -X POST ${origin}/api/v1/posts \\
 
             <div className="section-block" style={{ marginTop: 4 }}>
               <div className="section-heading">
-                <span>Let external websites use &ldquo;Sign in with OpenHack&rdquo;</span>
-                <button type="button" className="btn btn-sm" onClick={() => copy(oidcSnippet)}>
-                  Copy JSON
+                <span>Platform Integration Recipes</span>
+                <button type="button" className="btn btn-sm" onClick={() => copy(recipes[recipe])}>
+                  Copy
                 </button>
               </div>
-              <pre className="code-block">{oidcSnippet}</pre>
+              <div className="nav-tabs" style={{ marginBottom: 6, flexWrap: "wrap" }}>
+                {(
+                  [
+                    ["gitlab", "GitLab"],
+                    ["forgejo", "Forgejo/Gitea"],
+                    ["authjs", "Auth.js"],
+                    ["ghe", "GitHub EMU"],
+                    ["mcp", "MCP 2.1"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`nav-tab ${recipe === id ? "active" : ""}`}
+                    onClick={() => setRecipe(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <pre className="code-block">{recipes[recipe]}</pre>
             </div>
 
             <div className="section-block">

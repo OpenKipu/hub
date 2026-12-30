@@ -21,6 +21,27 @@ export function hexToBytes(hex: string): Uint8Array | null {
   return out;
 }
 
+export function uint8ArrayToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function base64UrlToUint8Array(input: string): Uint8Array {
+  const padded = input
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(Math.ceil(input.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export function randomId(prefix: string, byteLength = 6): string {
   const bytes = new Uint8Array(byteLength);
   crypto.getRandomValues(bytes);
@@ -97,6 +118,7 @@ async function hmacSha256Hex(message: string, secret: string): Promise<string> {
 export interface SessionPayload {
   uid: string;
   handle: string;
+  sid?: string;
   exp: number;
 }
 
@@ -141,6 +163,7 @@ export async function verifySession(
     return {
       uid: parsed.uid,
       handle: parsed.handle,
+      ...(typeof parsed.sid === "string" ? { sid: parsed.sid } : {}),
       exp: parsed.exp,
     };
   } catch {
