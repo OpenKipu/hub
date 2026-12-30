@@ -938,28 +938,33 @@ button {
   .topbar-row-nav {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 6px;
+    justify-content: flex-start;
+    gap: 8px;
     width: 100%;
-  }
-
-  .nav-tabs {
     overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    flex: 1;
-    min-width: 0;
   }
 
-  .nav-tabs::-webkit-scrollbar {
+  .topbar-row-nav::-webkit-scrollbar {
     display: none;
+  }
+
+  .nav-tabs {
+    flex: none;
+    gap: 1px;
   }
 
   .nav-tab {
     min-height: 34px;
-    padding: 4px 8px;
+    padding: 4px 6px;
+    font-size: 12px;
     display: inline-flex;
     align-items: center;
+  }
+
+  .actor-toggle {
+    margin-left: auto;
   }
 
   .actor-btn {
@@ -978,6 +983,21 @@ button {
 
   .subbar {
     padding: 5px 10px;
+    gap: 6px;
+  }
+
+  .subbar-left {
+    gap: 4px;
+    font-size: 10.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .subbar-right {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 4px;
   }
 
   .post-row {
