@@ -16,3 +16,15 @@ wrangler.local.jsonc
 *.log
 .DS_Store
 .vscode/
+
+# Local AI assistant configs (keep repo code-only)
+.agents/
+.claude/
+.cursor/
+.codex/
+.gemini/
+AGENTS.md
+GEMINI.md
+CLAUDE.md
+.cursorrules
+.windsurfrules
