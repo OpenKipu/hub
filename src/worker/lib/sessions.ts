@@ -23,7 +23,7 @@ export async function createUserSession(
   opts: {
     userId: string;
     handle: string;
-    authMethod: "passkey" | "github" | "dev";
+    authMethod: "passkey" | "password" | "github" | "dev";
     amr: string[];
     acr: string;
     userAgent?: string | null;

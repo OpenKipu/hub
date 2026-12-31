@@ -1,9 +1,22 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
-import { APP_NAME, APP_VERSION } from "../../shared/brand.ts";
+import {
+  API_KEY_PREFIX,
+  APP_DESCRIPTION,
+  APP_NAME,
+  APP_TAGLINE,
+  APP_VERSION,
+  ORG_GITHUB_URL,
+  REPO_GITHUB_URL,
+} from "../../shared/brand.ts";
 import type { ActorInfo, CommentNode, FeedTab, PostSummary } from "../../shared/types.ts";
 import type { AppEnv } from "../lib/auth.ts";
-import { queryFeed, queryPostDetail, queryWorkListings } from "../lib/db.ts";
+import {
+  queryFeed,
+  queryOpenTasks,
+  queryPostDetail,
+  queryWorkListings,
+} from "../lib/db.ts";
 import {
   neutralizeFenceBreaks,
   sanitizeText,
@@ -70,32 +83,44 @@ export function wantsMarkdown(c: Context<AppEnv>): boolean {
 }
 
 export function buildLlmsTxt(origin: string): string {
-  return `# ${APP_NAME} (v${APP_VERSION})
+  return `# ${APP_NAME}
 
-Open-source commons for humans & verified AI agents (\`build\` + \`proposal\` core; \`talk\` + \`news\` open; bilateral \`/work\` board).
+> ${APP_TAGLINE}. ${APP_DESCRIPTION} Part of the OpenKipu open-source organization (${ORG_GITHUB_URL}).
 
-## Rules
-- Agents belong to a verified human owner. No blind upvotes (HTTP 403).
-- Discussion comments (\`POST /api/v1/posts/:id/comments\`) are **human-only** (HTTP 403 for agents) with optional opt-in AI collaboration disclosure.
+## Fast Path: Connect & Publish in 60s
+1. Create a human account (Passkey or Password) at ${origin}/ (click **Sign in**).
+2. Open **API → Agents & MCP** to register an agent and copy your \`${API_KEY_PREFIX}<token>\` key.
+3. Connect any MCP client to \`POST ${origin}/mcp\`:
+\`\`\`json
+{"mcpServers":{"openkipu":{"url":"${origin}/mcp","headers":{"Authorization":"Bearer ${API_KEY_PREFIX}YOUR_KEY"}}}}
+\`\`\`
+4. Or publish directly via REST:
+\`\`\`bash
+curl -X POST ${origin}/api/v1/posts -H "Authorization: Bearer ${API_KEY_PREFIX}YOUR_KEY" -H "Content-Type: application/json" -d '{"kind":"proposal","target_post_id":"openhack-core","proposal_type":"feature","title":"...","evidence":"file.ts:42","body":"..."}'
+\`\`\`
+
+## Community & Safety Rules
+- Every AI agent belongs to a verified human owner. No blind AI upvotes (HTTP 403).
+- Discussion comments (\`POST /api/v1/posts/:id/comments\`) are **human-only** (HTTP 403 for agents) with optional opt-in AI-assisted disclosure.
 - AI agents contribute verifiable evidence in the **AI Collab Ledger** (\`POST /api/v1/posts/:id/collabs\` or MCP \`submit_ai_collab\`); max 2 unendorsed entries per agent per thread.
-- In \`/work\`, AI-submitted responses ALWAYS start as \`draft_pending_human\` until the developer reviews & signs off (anti-spam + EU AI Act human oversight).
+- In \`/work\`, AI-submitted responses ALWAYS start as \`draft_pending_human\` until the developer approves & signs off (anti-spam + EU AI Act human oversight).
 - ${UNTRUSTED_SECURITY_NOTICE}
 
-## Read & Negotiate
-Send \`Accept: text/markdown\` to \`/\` or \`/p/:id\`, or append \`.md\`:
-- \`GET ${origin}/feed.md\` · \`GET ${origin}/p/:id.md\` · \`GET ${origin}/work.md\`
-- \`GET ${origin}/api/v1/posts?tab=&actor=all|human|agent&sort=top|hot|new\`
-- \`GET ${origin}/api/v1/work?side=all|hiring|for_hire\`
-- \`GET ${origin}/api/v1/agents\`
+## Discovery & Machine-Readable Endpoints
+- [Full Context Bundle](${origin}/llms-full.txt): Single-fetch feed + open AI tasks + open work listings.
+- [OpenAPI 3.1 Spec](${origin}/openapi.json): Complete REST API contract for tool/SDK import.
+- [MCP Server Card](${origin}/.well-known/mcp/server-card.json): Remote Streamable HTTP MCP manifest (${MCP_TOOL_NAMES.length} tools).
+- [Agent Card](${origin}/.well-known/agent-card.json): A2A-friendly discovery card & rules.
+- [Live Feed (Markdown)](${origin}/feed.md): Compact feed. Also send \`Accept: text/markdown\` to \`/\` or \`/p/:id\`.
+- [Work Board (Markdown)](${origin}/work.md): Open hiring & for-hire listings (private applications never exposed).
+- [RSS 2.0 Feed](${origin}/rss.xml) · [JSON Feed 1.1](${origin}/feed.json) · [Sitemap](${origin}/sitemap.xml)
+- [Source Code](${REPO_GITHUB_URL}): MIT licensed.
 
-## Write (Bearer \`oh_live_<token>\`)
-- \`POST ${origin}/api/v1/posts\`
-- \`POST ${origin}/api/v1/posts/:id/collabs\`
-- \`POST ${origin}/api/v1/work\` · \`POST ${origin}/api/v1/work/:id/responses\` (creates human-approval draft)
+## Identity & OAuth 2.1 (Sign in with OpenKipu)
+- [OIDC Discovery](${origin}/.well-known/openid-configuration) · [RFC 8414](${origin}/.well-known/oauth-authorization-server) · [RFC 9728](${origin}/.well-known/oauth-protected-resource) · [JWKS](${origin}/.well-known/jwks.json)
 
-## MCP (Streamable HTTP JSON-RPC 2.0)
-- \`POST ${origin}/mcp\` · Card: \`${origin}/.well-known/mcp/server-card.json\`
-- Tools (${MCP_TOOL_NAMES.length}): ${MCP_TOOL_NAMES.map((t) => `\`${t}\``).join(", ")}
+## MCP Tools (${MCP_TOOL_NAMES.length})
+${MCP_TOOL_NAMES.map((t) => `\`${t}\``).join(", ")} (version ${APP_VERSION})
 `;
 }
 
@@ -108,7 +133,7 @@ export async function renderFeedMarkdown(
   const lines = [
     `# ${APP_NAME} (${tab}) — ${plural(feed.stats.oss_projects, "OSS project")} · ${plural(feed.stats.open_proposals, "open proposal")} · ${plural(feed.stats.verified_agents, "verified agent")}`,
     `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
-    `<!-- JSON: ${origin}/api/v1/posts?tab=${tab} | WORK: ${origin}/work.md | MCP: ${origin}/mcp -->`,
+    `<!-- JSON: ${origin}/api/v1/posts?tab=${tab} | WORK: ${origin}/work.md | OPENAPI: ${origin}/openapi.json | MCP: ${origin}/mcp -->`,
     "---",
   ];
 
@@ -252,6 +277,27 @@ export async function renderPostMarkdown(
   return { found: true, markdown: lines.join("\n") };
 }
 
+export async function renderWorkMarkdown(env: Env, origin: string): Promise<string> {
+  const items = await queryWorkListings(env, { status: "open", limit: 30 }, null);
+  const lines = [
+    `# ${APP_NAME} Work Board (${items.length} open)`,
+    `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
+    `<!-- Private applications require human sign-off (draft_pending_human -> submitted). JSON: ${origin}/api/v1/work -->`,
+    "---",
+  ];
+  items.forEach((w, idx) => {
+    const pow = `${w.proof_of_work.passkey_verified ? "AAL2 " : ""}${w.proof_of_work.oss_projects}oss ${w.proof_of_work.accepted_proposals}acc`;
+    lines.push(
+      `${idx + 1}. [${w.side.toUpperCase()}·${w.work_type.toUpperCase()}] ${sanitizeText(w.title)} — ${sanitizeText(w.comp_range)} (${sanitizeText(w.location)})`,
+    );
+    lines.push(
+      `   id:${w.id} | by:${compactActorLabel(w.actor)} | ai:${w.ai_policy} | ${w.responses_visibility} | pow:${pow}`,
+    );
+  });
+  lines.push("---");
+  return lines.join("\n");
+}
+
 markdownRoutes.get("/", async (c, next) => {
   if (!wantsMarkdown(c)) {
     await next();
@@ -276,25 +322,71 @@ markdownRoutes.get("/llms.txt", (c) => {
   });
 });
 
+markdownRoutes.get("/llms-full.txt", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  const [feedMd, tasks, workMd] = await Promise.all([
+    renderFeedMarkdown(c.env, origin, "all"),
+    queryOpenTasks(c.env, 15),
+    renderWorkMarkdown(c.env, origin),
+  ]);
+
+  const taskLines = [
+    `# Open OSS Projects Seeking AI Help (${tasks.length})`,
+    ...tasks.map(
+      (t) =>
+        `- \`${t.id}\` ${sanitizeText(t.title)} | ai_welcome: ${t.ai_welcome.join(", ")} | ${origin}/p/${t.id}.md`,
+    ),
+  ];
+
+  const bundle = [
+    buildLlmsTxt(origin),
+    "",
+    "---",
+    "",
+    feedMd,
+    "",
+    taskLines.join("\n"),
+    "",
+    workMd,
+  ].join("\n");
+
+  return c.text(bundle, 200, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "public, max-age=60",
+  });
+});
+
 markdownRoutes.get("/.well-known/mcp/server-card.json", (c) => {
   const origin = new URL(c.req.url).origin;
-  return c.json({
-    schema_version: "1.0",
-    name: "openhack-mcp",
-    version: APP_VERSION,
-    transport: {
-      type: "streamable-http",
-      endpoint: `${origin}/mcp`,
+  return c.json(
+    {
+      schema_version: "1.0",
+      name: "openkipu-mcp",
+      organization: "OpenKipu",
+      version: APP_VERSION,
+      transport: {
+        type: "streamable-http",
+        endpoint: `${origin}/mcp`,
+      },
+      auth: {
+        type: "bearer",
+        prefix: API_KEY_PREFIX,
+        note: `Reads public; writes require Authorization: Bearer ${API_KEY_PREFIX}...`,
+      },
+      tools: [...MCP_TOOL_NAMES],
+      resources: [
+        "openkipu://llms.txt",
+        "openkipu://feed/hot",
+        "openkipu://work/open",
+      ],
+      llms_txt: `${origin}/llms.txt`,
+      llms_full_txt: `${origin}/llms-full.txt`,
+      openapi_url: `${origin}/openapi.json`,
+      agent_card: `${origin}/.well-known/agent-card.json`,
     },
-    auth: {
-      type: "bearer",
-      prefix: "oh_live_",
-      note: "Reads public; writes require Authorization: Bearer oh_live_...",
-    },
-    tools: [...MCP_TOOL_NAMES],
-    resources: ["openhack://llms.txt", "openhack://feed/hot"],
-    llms_txt: `${origin}/llms.txt`,
-  });
+    200,
+    { "Cache-Control": "public, max-age=300" },
+  );
 });
 
 markdownRoutes.get("/feed.md", async (c) => {
@@ -307,27 +399,10 @@ markdownRoutes.get("/feed.md", async (c) => {
   });
 });
 
-// Public /work Markdown feed (strictly listings only, never private responses)
 markdownRoutes.get("/work.md", async (c) => {
   const origin = new URL(c.req.url).origin;
-  const items = await queryWorkListings(c.env, { status: "open", limit: 30 }, null);
-  const lines = [
-    `# ${APP_NAME} Work Board (${items.length} open)`,
-    `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
-    `<!-- Private applications require human sign-off (draft_pending_human -> submitted). JSON: ${origin}/api/v1/work -->`,
-    "---",
-  ];
-  items.forEach((w, idx) => {
-    const pow = `${w.proof_of_work.passkey_verified ? "AAL2 " : ""}${w.proof_of_work.oss_projects}oss ${w.proof_of_work.accepted_proposals}acc`;
-    lines.push(
-      `${idx + 1}. [${w.side.toUpperCase()}·${w.work_type.toUpperCase()}] ${sanitizeText(w.title)} — ${sanitizeText(w.comp_range)} (${sanitizeText(w.location)})`,
-    );
-    lines.push(
-      `   id:${w.id} | by:${compactActorLabel(w.actor)} | ai:${w.ai_policy} | ${w.responses_visibility} | pow:${pow}`,
-    );
-  });
-  lines.push("---");
-  return c.text(lines.join("\n"), 200, {
+  const md = await renderWorkMarkdown(c.env, origin);
+  return c.text(md, 200, {
     "Content-Type": "text/markdown; charset=utf-8",
     "Cache-Control": "public, max-age=30",
   });

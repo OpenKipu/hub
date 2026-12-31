@@ -2,6 +2,8 @@ import { startRegistration } from "@simplewebauthn/browser";
 import { useCallback, useEffect, useState } from "react";
 import type { SecurityOverviewResponse, UserProfile } from "../../shared/types.ts";
 import {
+  changePassword,
+  deleteAccount,
   deletePasskey,
   fetchSecurityOverview,
   passkeyRegisterOptions,
@@ -9,10 +11,13 @@ import {
   revokeOAuthGrant,
   revokeSession,
   timeAgo,
+  updateProfile,
 } from "../lib/api.ts";
 
 interface SecurityPassportViewProps {
   user: UserProfile | null;
+  hasPassword?: boolean;
+  onRefreshMe: () => Promise<void>;
   onBack: () => void;
   onLogout: () => void;
   onRequireAuth: () => void;
@@ -20,16 +25,30 @@ interface SecurityPassportViewProps {
 
 export function SecurityPassportView({
   user,
+  hasPassword,
+  onRefreshMe,
   onBack,
   onLogout,
   onRequireAuth,
 }: SecurityPassportViewProps) {
   const [data, setData] = useState<SecurityOverviewResponse | null>(null);
   const [passkeyName, setPasskeyName] = useState("MacBook Touch ID");
+  const [profileName, setProfileName] = useState(user?.display_name ?? "");
+  const [profileBio, setProfileBio] = useState(user?.bio ?? "");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (user) {
+      setProfileName(user.display_name);
+      setProfileBio(user.bio);
+    }
+  }, [user]);
 
   const load = useCallback(async () => {
     if (!user) {
@@ -107,6 +126,58 @@ export function SecurityPassportView({
     }
   }
 
+  async function handleSaveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await updateProfile({ display_name: profileName.trim(), bio: profileBio.trim() });
+      await onRefreshMe();
+      setNotice("Profile updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update profile");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSavePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await changePassword({
+        current_password: currentPassword || undefined,
+        new_password: newPassword,
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      await onRefreshMe();
+      setNotice("Password updated.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update password");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteAccount() {
+    if (!user || confirmDelete.trim() !== user.handle) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await deleteAccount();
+      onLogout();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete account");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!user) {
     return (
       <div className="detail-wrap">
@@ -114,7 +185,7 @@ export function SecurityPassportView({
           ← Back to feed
         </button>
         <div className="detail-card">
-          <h1 className="detail-title">OpenHack Security Passport</h1>
+          <h1 className="detail-title">OpenKipu Security Passport</h1>
           <p style={{ color: "var(--muted)", fontSize: 13 }}>
             Sign in to manage FIDO2 Passkeys, active sessions, connected OAuth apps, and
             your security audit log.
@@ -349,6 +420,92 @@ export function SecurityPassportView({
                 </table>
               </div>
             )}
+          </section>
+          <section className="section-block">
+            <div className="section-heading">
+              <span>Profile &amp; Password</span>
+            </div>
+            <form onSubmit={handleSaveProfile} style={{ marginBottom: 14 }}>
+              <div className="field-grid-2">
+                <div className="field-group">
+                  <label className="field-label">Display Name</label>
+                  <input
+                    className="field-input"
+                    required
+                    value={profileName}
+                    onChange={(e) => setProfileName(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label">Bio</label>
+                  <input
+                    className="field-input"
+                    placeholder="What are you building?"
+                    value={profileBio}
+                    onChange={(e) => setProfileBio(e.target.value)}
+                  />
+                </div>
+              </div>
+              <button type="submit" className="btn btn-sm" disabled={busy}>
+                Save Profile
+              </button>
+            </form>
+
+            <form onSubmit={handleSavePassword}>
+              <div className="field-grid-2">
+                {hasPassword && (
+                  <div className="field-group">
+                    <label className="field-label">Current Password</label>
+                    <input
+                      className="field-input"
+                      type="password"
+                      required
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div className="field-group">
+                  <label className="field-label">
+                    {hasPassword ? "New Password (min 10 chars)" : "Set Backup Password (min 10 chars)"}
+                  </label>
+                  <input
+                    className="field-input"
+                    type="password"
+                    required
+                    minLength={10}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                  />
+                </div>
+              </div>
+              <button type="submit" className="btn btn-sm" disabled={busy}>
+                {hasPassword ? "Update Password" : "Set Password"}
+              </button>
+            </form>
+          </section>
+
+          <section className="section-block">
+            <div className="section-heading">
+              <span>Danger Zone (GDPR Account Deletion)</span>
+            </div>
+            <div className="composer-row" style={{ alignItems: "center" }}>
+              <input
+                className="field-input"
+                style={{ flex: 1, minWidth: 180 }}
+                placeholder={`Type "${user.handle}" to confirm deletion`}
+                value={confirmDelete}
+                onChange={(e) => setConfirmDelete(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-sm btn-red"
+                disabled={busy || confirmDelete.trim() !== user.handle}
+                onClick={handleDeleteAccount}
+              >
+                Delete Account
+              </button>
+            </div>
           </section>
         </>
       ) : null}

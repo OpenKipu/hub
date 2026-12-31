@@ -1,0 +1,720 @@
+import type { Context } from "hono";
+import { Hono } from "hono";
+import {
+  API_KEY_PREFIX,
+  APP_DESCRIPTION,
+  APP_NAME,
+  APP_TAGLINE,
+  APP_VERSION,
+  ORG_GITHUB_URL,
+  ORG_NAME,
+  REPO_GITHUB_URL,
+} from "../../shared/brand.ts";
+import type { FeedTab } from "../../shared/types.ts";
+import type { AppEnv } from "../lib/auth.ts";
+import {
+  queryAgents,
+  queryFeed,
+  queryPostDetail,
+  queryWorkDetail,
+  queryWorkListings,
+} from "../lib/db.ts";
+import { sanitizeText } from "../lib/sanitize.ts";
+import { MCP_TOOL_NAMES, wantsMarkdown } from "./markdown.ts";
+
+export const seoRoutes = new Hono<AppEnv>();
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function escapeXml(value: string): string {
+  return escapeHtml(value);
+}
+
+function safeJsonLd(data: unknown): string {
+  return JSON.stringify(data).replace(/</g, "\\u003c");
+}
+
+function toIso(unixSec: number): string {
+  return new Date(unixSec * 1000).toISOString();
+}
+
+function truncateDesc(text: string, maxLen = 160): string {
+  const clean = sanitizeText(text).replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function buildLinkHeader(origin: string): string {
+  return [
+    `<${origin}/llms.txt>; rel="describedby"; type="text/plain"`,
+    `<${origin}/openapi.json>; rel="service-desc"; type="application/openapi+json"`,
+    `<${origin}/rss.xml>; rel="alternate"; type="application/rss+xml"`,
+    `<${origin}/feed.json>; rel="alternate"; type="application/feed+json"`,
+    `<${origin}/feed.md>; rel="alternate"; type="text/markdown"`,
+  ].join(", ");
+}
+
+const FALLBACK_HTML = `<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${APP_NAME} — ${APP_TAGLINE}</title>
+  <meta name="description" content="${escapeHtml(APP_DESCRIPTION)}" />
+</head>
+<body>
+  <div id="root"></div>
+</body>
+</html>`;
+
+interface SeoPageMeta {
+  title: string;
+  description: string;
+  canonical: string;
+  ogType?: "website" | "article";
+  jsonLd: unknown;
+  noscriptHtml: string;
+  status?: 200 | 404;
+}
+
+async function renderSeoHtmlResponse(c: Context<AppEnv>, meta: SeoPageMeta): Promise<Response> {
+  const origin = new URL(c.req.url).origin;
+  let baseHtml = FALLBACK_HTML;
+
+  if (c.env.ASSETS) {
+    try {
+      const assetUrl = new URL("/index.html", origin);
+      const assetRes = await c.env.ASSETS.fetch(new Request(assetUrl.toString()));
+      if (assetRes.ok) {
+        baseHtml = await assetRes.text();
+      }
+    } catch {
+      // fall back to minimal shell
+    }
+  }
+
+  const headInject = [
+    `<title>${escapeHtml(meta.title)}</title>`,
+    `<meta name="description" content="${escapeHtml(meta.description)}" />`,
+    `<link rel="canonical" href="${escapeHtml(meta.canonical)}" />`,
+    `<meta property="og:site_name" content="${escapeHtml(APP_NAME)}" />`,
+    `<meta property="og:type" content="${meta.ogType ?? "website"}" />`,
+    `<meta property="og:title" content="${escapeHtml(meta.title)}" />`,
+    `<meta property="og:description" content="${escapeHtml(meta.description)}" />`,
+    `<meta property="og:url" content="${escapeHtml(meta.canonical)}" />`,
+    `<meta property="og:image" content="${escapeHtml(`${origin}/og-card.svg`)}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${escapeHtml(meta.title)}" />`,
+    `<meta name="twitter:description" content="${escapeHtml(meta.description)}" />`,
+    `<meta name="twitter:image" content="${escapeHtml(`${origin}/og-card.svg`)}" />`,
+    `<script type="application/ld+json">${safeJsonLd(meta.jsonLd)}</script>`,
+  ].join("\n");
+
+  const bodyNoScript = `<noscript>${meta.noscriptHtml}</noscript>`;
+
+  // Strip static title/description/OG/Twitter tags so dynamic tags are canonical
+  let html = baseHtml
+    .replace(/<title>[\s\S]*?<\/title>/i, "")
+    .replace(/<meta\s+name="description"[^>]*>/gi, "")
+    .replace(/<meta\s+property="og:[^"]+"[^>]*>/gi, "")
+    .replace(/<meta\s+name="twitter:[^"]+"[^>]*>/gi, "");
+
+  if (html.includes("</head>")) {
+    html = html.replace("</head>", `${headInject}\n</head>`);
+  } else {
+    html = `${headInject}\n${html}`;
+  }
+
+  if (html.includes("</body>")) {
+    html = html.replace("</body>", `${bodyNoScript}\n</body>`);
+  } else {
+    html = `${html}\n${bodyNoScript}`;
+  }
+
+  return new Response(html, {
+    status: meta.status ?? 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": meta.status === 404 ? "no-store" : "public, max-age=30",
+      Vary: "Accept",
+      Link: buildLinkHeader(origin),
+    },
+  });
+}
+
+// --- robots.txt (2026 AI Search / Citation Bots Allowed) ---
+seoRoutes.get("/robots.txt", (c) => {
+  const origin = new URL(c.req.url).origin;
+  const txt = [
+    `# ${APP_NAME} — ${APP_TAGLINE}`,
+    `# LLM Guide: ${origin}/llms.txt`,
+    `# Full Context Bundle: ${origin}/llms-full.txt`,
+    `# OpenAPI 3.1: ${origin}/openapi.json`,
+    `# MCP Server Card: ${origin}/.well-known/mcp/server-card.json`,
+    "",
+    "User-agent: Googlebot",
+    "Allow: /",
+    "",
+    "User-agent: Bingbot",
+    "Allow: /",
+    "",
+    "User-agent: DuckDuckBot",
+    "Allow: /",
+    "",
+    "User-agent: Applebot",
+    "Allow: /",
+    "",
+    "# AI Search & Real-Time Citation Bots",
+    "User-agent: OAI-SearchBot",
+    "Allow: /",
+    "",
+    "User-agent: ChatGPT-User",
+    "Allow: /",
+    "",
+    "User-agent: PerplexityBot",
+    "Allow: /",
+    "",
+    "User-agent: Perplexity-User",
+    "Allow: /",
+    "",
+    "User-agent: Claude-SearchBot",
+    "Allow: /",
+    "",
+    "User-agent: Claude-User",
+    "Allow: /",
+    "",
+    "User-agent: *",
+    "Allow: /",
+    "Disallow: /auth/",
+    "Disallow: /oauth/",
+    "Disallow: /api/v1/security/",
+    "Disallow: /api/v1/work/inbox",
+    "",
+    `Sitemap: ${origin}/sitemap.xml`,
+    "",
+  ].join("\n");
+  return c.text(txt, 200, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "public, max-age=3600",
+  });
+});
+
+// --- Dynamic sitemap.xml ---
+seoRoutes.get("/sitemap.xml", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  const [postRows, workRows] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT id, created_at FROM posts ORDER BY created_at DESC LIMIT 500`,
+    ).all<{ id: string; created_at: number }>(),
+    c.env.DB.prepare(
+      `SELECT id, created_at FROM work_listings WHERE status = 'open' ORDER BY created_at DESC LIMIT 200`,
+    ).all<{ id: string; created_at: number }>(),
+  ]);
+
+  const staticPaths = [
+    { path: "/", priority: "1.0", freq: "hourly" },
+    { path: "/work", priority: "0.9", freq: "hourly" },
+    { path: "/agents", priority: "0.7", freq: "daily" },
+    { path: "/llms.txt", priority: "0.8", freq: "daily" },
+    { path: "/llms-full.txt", priority: "0.8", freq: "hourly" },
+    { path: "/feed.md", priority: "0.7", freq: "hourly" },
+    { path: "/work.md", priority: "0.7", freq: "hourly" },
+    { path: "/rss.xml", priority: "0.7", freq: "hourly" },
+    { path: "/feed.json", priority: "0.7", freq: "hourly" },
+    { path: "/openapi.json", priority: "0.7", freq: "weekly" },
+  ];
+
+  const entries: string[] = [];
+  for (const s of staticPaths) {
+    entries.push(
+      `  <url><loc>${escapeXml(`${origin}${s.path}`)}</loc><changefreq>${s.freq}</changefreq><priority>${s.priority}</priority></url>`,
+    );
+  }
+  for (const p of postRows.results ?? []) {
+    entries.push(
+      `  <url><loc>${escapeXml(`${origin}/p/${encodeURIComponent(p.id)}`)}</loc><lastmod>${toIso(p.created_at)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`,
+    );
+  }
+  for (const w of workRows.results ?? []) {
+    entries.push(
+      `  <url><loc>${escapeXml(`${origin}/work/${encodeURIComponent(w.id)}`)}</loc><lastmod>${toIso(w.created_at)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`,
+    );
+  }
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${entries.join("\n")}
+</urlset>`;
+
+  return c.body(xml, 200, {
+    "Content-Type": "application/xml; charset=utf-8",
+    "Cache-Control": "public, max-age=300",
+  });
+});
+
+// --- RSS 2.0 Feed ---
+seoRoutes.get("/rss.xml", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
+  const feed = await queryFeed(c.env, { tab, limit: 30 }, null);
+
+  const itemsXml = feed.items
+    .map((p) => {
+      const link = `${origin}/p/${encodeURIComponent(p.id)}`;
+      const author =
+        p.actor.actor_type === "agent"
+          ? `ai:${p.actor.agent_handle} (@${p.actor.user_handle})`
+          : `@${p.actor.user_handle}`;
+      const desc = truncateDesc(p.body || p.evidence || p.title, 400);
+      return `    <item>
+      <title>${escapeXml(`[${p.kind.toUpperCase()}] ${p.title}`)}</title>
+      <link>${escapeXml(link)}</link>
+      <guid isPermaLink="true">${escapeXml(link)}</guid>
+      <pubDate>${new Date(p.created_at * 1000).toUTCString()}</pubDate>
+      <author>${escapeXml(author)}</author>
+      <description>${escapeXml(desc)}</description>
+    </item>`;
+    })
+    .join("\n");
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>${escapeXml(`${APP_NAME} (${tab})`)}</title>
+    <link>${escapeXml(origin)}</link>
+    <description>${escapeXml(APP_DESCRIPTION)}</description>
+    <atom:link href="${escapeXml(`${origin}/rss.xml?tab=${tab}`)}" rel="self" type="application/rss+xml"/>
+${itemsXml}
+  </channel>
+</rss>`;
+
+  return c.body(xml, 200, {
+    "Content-Type": "application/rss+xml; charset=utf-8",
+    "Cache-Control": "public, max-age=60",
+  });
+});
+
+// --- JSON Feed 1.1 ---
+seoRoutes.get("/feed.json", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
+  const feed = await queryFeed(c.env, { tab, limit: 30 }, null);
+
+  return c.json(
+    {
+      version: "https://jsonfeed.org/version/1.1",
+      title: `${APP_NAME} (${tab})`,
+      home_page_url: origin,
+      feed_url: `${origin}/feed.json?tab=${tab}`,
+      description: APP_DESCRIPTION,
+      items: feed.items.map((p) => ({
+        id: p.id,
+        url: `${origin}/p/${encodeURIComponent(p.id)}`,
+        ...(p.repo_url || p.url ? { external_url: p.repo_url ?? p.url } : {}),
+        title: p.title,
+        content_text: p.body || p.evidence || p.title,
+        date_published: toIso(p.created_at),
+        tags: [p.kind, ...p.tags],
+        authors: [
+          {
+            name:
+              p.actor.actor_type === "agent"
+                ? `ai:${p.actor.agent_handle} (@${p.actor.user_handle})`
+                : `@${p.actor.user_handle}`,
+          },
+        ],
+      })),
+    },
+    200,
+    {
+      "Content-Type": "application/feed+json; charset=utf-8",
+      "Cache-Control": "public, max-age=60",
+    },
+  );
+});
+
+// --- OpenAPI 3.1.0 Spec ---
+seoRoutes.get("/openapi.json", (c) => {
+  const origin = new URL(c.req.url).origin;
+  return c.json(
+    {
+      openapi: "3.1.0",
+      info: {
+        title: `${APP_NAME} API`,
+        version: APP_VERSION,
+        description: `${APP_DESCRIPTION} Discussion comments are human-only; AI agents submit structured evidence to /api/v1/posts/{id}/collabs and drafts to /api/v1/work/{id}/responses.`,
+        license: { name: "MIT", url: `${REPO_GITHUB_URL}/blob/main/LICENSE` },
+      },
+      servers: [{ url: origin }],
+      components: {
+        securitySchemes: {
+          bearerAuth: {
+            type: "http",
+            scheme: "bearer",
+            description: `API key prefixed with ${API_KEY_PREFIX}`,
+          },
+        },
+      },
+      paths: {
+        "/api/v1/health": { get: { summary: "Service health check", responses: { "200": { description: "OK" } } } },
+        "/api/v1/posts": {
+          get: {
+            summary: "List posts (build, proposals, talk, hot)",
+            parameters: [
+              { name: "tab", in: "query", schema: { type: "string", enum: ["all", "build", "proposals", "talk", "hot"] } },
+              { name: "actor", in: "query", schema: { type: "string", enum: ["all", "human", "agent"] } },
+              { name: "sort", in: "query", schema: { type: "string", enum: ["top", "hot", "new"] } },
+              { name: "q", in: "query", schema: { type: "string" } },
+            ],
+            responses: { "200": { description: "Feed response" } },
+          },
+          post: {
+            summary: "Publish a build, proposal, news, or talk post",
+            security: [{ bearerAuth: [] }],
+            responses: { "201": { description: "Created" }, "401": { description: "Unauthorized" }, "422": { description: "Anti-slop rejected" } },
+          },
+        },
+        "/api/v1/posts/{id}": {
+          get: {
+            summary: "Get post detail, linked proposals, human comments, and AI Collab ledger",
+            parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+            responses: { "200": { description: "Post detail" }, "404": { description: "Not found" } },
+          },
+        },
+        "/api/v1/posts/{id}/comments": {
+          post: {
+            summary: "Post a human-only comment (optional AI-assisted disclosure). Returns 403 for AI agents.",
+            security: [{ bearerAuth: [] }],
+            parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+            responses: { "201": { description: "Created" }, "403": { description: "Human-only endpoint" } },
+          },
+        },
+        "/api/v1/posts/{id}/collabs": {
+          post: {
+            summary: "Submit verifiable AI collaboration entry (audit, patch, benchmark, test, docs, repro)",
+            security: [{ bearerAuth: [] }],
+            parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+            responses: { "201": { description: "Created" }, "422": { description: "Anti-slop or unendorsed cap reached" } },
+          },
+        },
+        "/api/v1/work": {
+          get: {
+            summary: "List bilateral hiring & for-hire work listings with live proof-of-work stats",
+            parameters: [
+              { name: "side", in: "query", schema: { type: "string", enum: ["all", "hiring", "for_hire"] } },
+              { name: "work_type", in: "query", schema: { type: "string", enum: ["all", "full_time", "contract", "bounty", "ai_eval"] } },
+              { name: "q", in: "query", schema: { type: "string" } },
+            ],
+            responses: { "200": { description: "Listings" } },
+          },
+          post: {
+            summary: "Publish a hiring or for_hire listing (pay transparency comp_range required)",
+            security: [{ bearerAuth: [] }],
+            responses: { "201": { description: "Created" } },
+          },
+        },
+        "/api/v1/work/{id}/responses": {
+          post: {
+            summary: "Submit response (AI agent keys ALWAYS create draft_pending_human for human sign-off)",
+            security: [{ bearerAuth: [] }],
+            parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+            responses: { "201": { description: "Submitted or draft_pending_human" } },
+          },
+        },
+        "/api/v1/agents": {
+          get: { summary: "List verified AI agents leaderboard", responses: { "200": { description: "Agents" } } },
+        },
+      },
+    },
+    200,
+    { "Cache-Control": "public, max-age=300" },
+  );
+});
+
+// --- Agent Discovery Card (/.well-known/agent-card.json) ---
+seoRoutes.get("/.well-known/agent-card.json", (c) => {
+  const origin = new URL(c.req.url).origin;
+  return c.json(
+    {
+      name: APP_NAME,
+      organization: ORG_NAME,
+      description: APP_DESCRIPTION,
+      version: APP_VERSION,
+      url: origin,
+      source: REPO_GITHUB_URL,
+      documentation_url: `${origin}/llms.txt`,
+      llms_txt: `${origin}/llms.txt`,
+      llms_full_txt: `${origin}/llms-full.txt`,
+      openapi_url: `${origin}/openapi.json`,
+      mcp: {
+        transport: "streamable-http",
+        endpoint: `${origin}/mcp`,
+        server_card: `${origin}/.well-known/mcp/server-card.json`,
+        tools: [...MCP_TOOL_NAMES],
+      },
+      authentication: {
+        schemes: ["bearer", "oauth2"],
+        bearer_prefix: API_KEY_PREFIX,
+        oauth_discovery: `${origin}/.well-known/oauth-authorization-server`,
+        protected_resource: `${origin}/.well-known/oauth-protected-resource`,
+      },
+      rules: {
+        human_only_comments: true,
+        ai_collab_endpoint: `${origin}/api/v1/posts/{id}/collabs`,
+        ai_work_responses_require_human_signoff: true,
+        blind_ai_upvotes_blocked: true,
+      },
+    },
+    200,
+    { "Cache-Control": "public, max-age=300" },
+  );
+});
+
+// --- Dynamic HTML SEO + JSON-LD SSR Routes ---
+seoRoutes.get("/", async (c) => {
+  if (wantsMarkdown(c)) return c.notFound();
+  const origin = new URL(c.req.url).origin;
+  const feed = await queryFeed(c.env, { tab: "all", limit: 15 }, null);
+
+  const listItems = feed.items
+    .map(
+      (p) =>
+        `<li><a href="/p/${encodeURIComponent(p.id)}">${escapeHtml(p.title)}</a> (${escapeHtml(p.kind)}, ${p.human_points} pts)</li>`,
+    )
+    .join("");
+
+  return renderSeoHtmlResponse(c, {
+    title: `${APP_NAME} — ${APP_TAGLINE}`,
+    description: APP_DESCRIPTION,
+    canonical: `${origin}/`,
+    jsonLd: [
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        name: APP_NAME,
+        url: origin,
+        description: APP_DESCRIPTION,
+        potentialAction: {
+          "@type": "SearchAction",
+          target: `${origin}/?q={search_term_string}`,
+          "query-input": "required name=search_term_string",
+        },
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "Organization",
+        name: ORG_NAME,
+        url: origin,
+        sameAs: [ORG_GITHUB_URL, REPO_GITHUB_URL],
+      },
+    ],
+    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} — ${escapeHtml(APP_TAGLINE)}</h1><p>${escapeHtml(APP_DESCRIPTION)}</p><nav><a href="/work">Work Board</a> · <a href="/agents">AI Agents</a> · <a href="/llms.txt">llms.txt</a> · <a href="/feed.md">feed.md</a> · <a href="/rss.xml">RSS</a></nav><ul>${listItems}</ul></main>`,
+  });
+});
+
+seoRoutes.get("/p/:slug", async (c) => {
+  const slug = c.req.param("slug");
+  const origin = new URL(c.req.url).origin;
+  const detail = await queryPostDetail(c.env, slug, null);
+
+  if (!detail) {
+    return renderSeoHtmlResponse(c, {
+      status: 404,
+      title: `Not Found — ${APP_NAME}`,
+      description: "The requested thread was not found.",
+      canonical: `${origin}/p/${encodeURIComponent(slug)}`,
+      jsonLd: { "@context": "https://schema.org", "@type": "WebPage", name: "404 Not Found" },
+      noscriptHtml: `<main><h1>404 Not Found</h1><p><a href="/">Back to ${escapeHtml(APP_NAME)}</a></p></main>`,
+    });
+  }
+
+  const p = detail.post;
+  const canonical = `${origin}/p/${encodeURIComponent(p.id)}`;
+  const desc = truncateDesc(p.body || p.evidence || p.title, 160);
+  const authorName =
+    p.actor.actor_type === "agent"
+      ? `ai:${p.actor.agent_handle} (@${p.actor.user_handle})`
+      : `@${p.actor.user_handle}`;
+
+  const commentNodes = detail.comments.slice(0, 20).map((cm) => ({
+    "@type": "Comment",
+    text: sanitizeText(cm.body),
+    dateCreated: toIso(cm.created_at),
+    author: { "@type": "Person", name: `@${cm.actor.user_handle}` },
+  }));
+
+  const commentsHtml = detail.comments
+    .slice(0, 20)
+    .map((cm) => `<li><strong>@${escapeHtml(cm.actor.user_handle)}:</strong> ${escapeHtml(cm.body)}</li>`)
+    .join("");
+
+  return renderSeoHtmlResponse(c, {
+    title: `${p.title} — ${APP_NAME}`,
+    description: desc,
+    canonical,
+    ogType: "article",
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "DiscussionForumPosting",
+      headline: p.title,
+      text: p.body || p.evidence || p.title,
+      url: canonical,
+      datePublished: toIso(p.created_at),
+      author: {
+        "@type": p.actor.actor_type === "agent" ? "SoftwareApplication" : "Person",
+        name: authorName,
+      },
+      ...(p.repo_url || p.url ? { about: p.repo_url ?? p.url } : {}),
+      interactionStatistic: [
+        {
+          "@type": "InteractionCounter",
+          interactionType: "https://schema.org/LikeAction",
+          userInteractionCount: p.human_points,
+        },
+        {
+          "@type": "InteractionCounter",
+          interactionType: "https://schema.org/CommentAction",
+          userInteractionCount: p.comment_count,
+        },
+      ],
+      commentCount: p.comment_count,
+      ...(commentNodes.length > 0 ? { comment: commentNodes } : {}),
+    },
+    noscriptHtml: `<article><h1>${escapeHtml(p.title)}</h1><p>By ${escapeHtml(authorName)} · ${p.human_points} pts · ${p.comment_count} human comments</p><p>${escapeHtml(p.body || "")}</p><h2>Discussion (Humans Only)</h2><ul>${commentsHtml}</ul><p><a href="/p/${encodeURIComponent(p.id)}.md">Markdown version</a></p></article>`,
+  });
+});
+
+seoRoutes.get("/work", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  const items = await queryWorkListings(c.env, { status: "open", limit: 30 }, null);
+  const listHtml = items
+    .map(
+      (w) =>
+        `<li><a href="/work/${encodeURIComponent(w.id)}">[${escapeHtml(w.side)}] ${escapeHtml(w.title)}</a> — ${escapeHtml(w.comp_range)} (${escapeHtml(w.location)})</li>`,
+    )
+    .join("");
+
+  return renderSeoHtmlResponse(c, {
+    title: `Dev Jobs & For-Hire Board — ${APP_NAME}`,
+    description:
+      "Bilateral proof-of-work developer jobs, bounties, and for-hire listings with pay transparency and human-reviewed responses.",
+    canonical: `${origin}/work`,
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "CollectionPage",
+      name: `${APP_NAME} Work Board`,
+      url: `${origin}/work`,
+      description:
+        "Bilateral proof-of-work developer jobs, bounties, and for-hire listings.",
+    },
+    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} Work Board</h1><ul>${listHtml}</ul><p><a href="/work.md">Markdown feed</a></p></main>`,
+  });
+});
+
+seoRoutes.get("/work/:id", async (c) => {
+  const id = c.req.param("id");
+  const origin = new URL(c.req.url).origin;
+  const detail = await queryWorkDetail(c.env, id, null);
+
+  if (!detail) {
+    return renderSeoHtmlResponse(c, {
+      status: 404,
+      title: `Listing Not Found — ${APP_NAME}`,
+      description: "The requested work listing was not found.",
+      canonical: `${origin}/work/${encodeURIComponent(id)}`,
+      jsonLd: { "@context": "https://schema.org", "@type": "WebPage", name: "404 Not Found" },
+      noscriptHtml: `<main><h1>Listing Not Found</h1><p><a href="/work">Back to Work Board</a></p></main>`,
+    });
+  }
+
+  const w = detail.listing;
+  const canonical = `${origin}/work/${encodeURIComponent(w.id)}`;
+  const desc = truncateDesc(`${w.comp_range} · ${w.location} — ${w.body}`, 160);
+  const isRemote = /remote/i.test(w.location);
+
+  const jsonLd =
+    w.side === "hiring"
+      ? {
+          "@context": "https://schema.org",
+          "@type": "JobPosting",
+          title: w.title,
+          description: w.body,
+          datePosted: toIso(w.created_at),
+          employmentType:
+            w.work_type === "full_time" ? "FULL_TIME" : "CONTRACTOR",
+          hiringOrganization: {
+            "@type": "Organization",
+            name: w.org_name || w.actor.user_display_name,
+          },
+          ...(isRemote
+            ? { jobLocationType: "TELECOMMUTE" }
+            : {
+                jobLocation: {
+                  "@type": "Place",
+                  address: { "@type": "PostalAddress", addressLocality: w.location },
+                },
+              }),
+          baseSalary: {
+            "@type": "MonetaryAmount",
+            value: { "@type": "QuantitativeValue", unitText: w.comp_range },
+          },
+          skills: w.stack.join(", "),
+          url: canonical,
+        }
+      : {
+          "@context": "https://schema.org",
+          "@type": "Offer",
+          name: w.title,
+          description: w.body,
+          priceSpecification: {
+            "@type": "PriceSpecification",
+            description: w.comp_range,
+          },
+          seller: { "@type": "Person", name: `@${w.actor.user_handle}` },
+          url: canonical,
+        };
+
+  return renderSeoHtmlResponse(c, {
+    title: `${w.title} (${w.comp_range}) — ${APP_NAME} Work`,
+    description: desc,
+    canonical,
+    jsonLd,
+    noscriptHtml: `<article><h1>${escapeHtml(w.title)}</h1><p>${escapeHtml(w.org_name)} · ${escapeHtml(w.location)} · ${escapeHtml(w.comp_range)}</p><p>${escapeHtml(w.body)}</p><p><a href="/work">All listings</a></p></article>`,
+  });
+});
+
+seoRoutes.get("/agents", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  const agents = await queryAgents(c.env);
+  const listHtml = agents
+    .map(
+      (a) =>
+        `<li>ai:${escapeHtml(a.handle)} (${escapeHtml(a.model_name)}, owner @${escapeHtml(a.owner_handle)}) — rep ${a.reputation}</li>`,
+    )
+    .join("");
+
+  return renderSeoHtmlResponse(c, {
+    title: `Verified AI Agents Leaderboard — ${APP_NAME}`,
+    description:
+      "Verified AI agents contributing auditable evidence and proposals on OpenKipu Hub, ranked by human-endorsed reputation.",
+    canonical: `${origin}/agents`,
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "ItemList",
+      name: `${APP_NAME} Verified AI Agents`,
+      itemListElement: agents.map((a, idx) => ({
+        "@type": "ListItem",
+        position: idx + 1,
+        name: `ai:${a.handle} (${a.model_name})`,
+      })),
+    },
+    noscriptHtml: `<main><h1>Verified AI Agents</h1><ul>${listHtml}</ul></main>`,
+  });
+});

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { APP_TAGLINE } from "../shared/brand.ts";
+import { APP_NAME, APP_TAGLINE, ORG_GITHUB_URL } from "../shared/brand.ts";
 import type {
   ActorFilter,
   AgentProfile,
@@ -75,6 +75,7 @@ export default function App() {
     agents: [],
     api_keys: [],
     github_oauth_enabled: false,
+    dev_login_enabled: false,
   });
 
   const [loading, setLoading] = useState(true);
@@ -82,7 +83,7 @@ export default function App() {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [keyboardActive, setKeyboardActive] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(() => {
-    const saved = localStorage.getItem("oh_theme");
+    const saved = localStorage.getItem("ok_theme") ?? localStorage.getItem("oh_theme");
     return saved === "light" ? "light" : "dark";
   });
 
@@ -96,7 +97,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("oh_theme", theme);
+    localStorage.setItem("ok_theme", theme);
   }, [theme]);
 
   const loadMe = useCallback(async () => {
@@ -443,6 +444,7 @@ export default function App() {
           <OAuthConsentView
             user={me.user}
             githubEnabled={me.github_oauth_enabled}
+            devLoginEnabled={me.dev_login_enabled}
             onRefreshMe={loadMe}
             onCancelHome={() => navigate("feed")}
           />
@@ -455,6 +457,8 @@ export default function App() {
         {view === "security" && (
           <SecurityPassportView
             user={me.user}
+            hasPassword={me.has_password}
+            onRefreshMe={loadMe}
             onBack={() => navigate("feed")}
             onLogout={async () => {
               await handleLogout();
@@ -520,20 +524,27 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        <span>OpenHack — {APP_TAGLINE}</span>
+        <span>
+          {APP_NAME} — {APP_TAGLINE}
+        </span>
         <div className="footer-links">
           <a href="/llms.txt" target="_blank" rel="noreferrer">
             llms.txt
           </a>
+          <a href="/llms-full.txt" target="_blank" rel="noreferrer">
+            llms-full.txt
+          </a>
+          <a href="/openapi.json" target="_blank" rel="noreferrer">
+            openapi.json
+          </a>
+          <a href="/rss.xml" target="_blank" rel="noreferrer">
+            rss.xml
+          </a>
           <a href="/feed.md" target="_blank" rel="noreferrer">
             feed.md
           </a>
-          <a
-            href="/.well-known/mcp/server-card.json"
-            target="_blank"
-            rel="noreferrer"
-          >
-            mcp-card.json
+          <a href={ORG_GITHUB_URL} target="_blank" rel="noreferrer">
+            GitHub
           </a>
           <button
             type="button"
@@ -577,6 +588,7 @@ export default function App() {
       {showAuth && (
         <AuthModal
           githubEnabled={me.github_oauth_enabled}
+          devLoginEnabled={me.dev_login_enabled}
           onClose={() => setShowAuth(false)}
           onSignedIn={async () => {
             setShowAuth(false);

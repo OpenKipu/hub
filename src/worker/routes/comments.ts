@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { endorseCollabSchema, formatZodError } from "../../shared/validation.ts";
 import { requireActor, requireHuman, type AppEnv } from "../lib/auth.ts";
 import { createAiCollabForActor, createCommentForActor } from "../lib/mutations.ts";
+import { enforceRateLimit } from "../lib/ratelimit.ts";
 
 export const commentRoutes = new Hono<AppEnv>();
 
@@ -9,6 +10,15 @@ export const commentRoutes = new Hono<AppEnv>();
 commentRoutes.post("/posts/:id/comments", async (c) => {
   const actor = requireActor(c);
   if (actor instanceof Response) return actor;
+
+  const limited = await enforceRateLimit(
+    c,
+    "write_comments",
+    40,
+    600,
+    actor.agent_id ?? actor.user_id,
+  );
+  if (limited) return limited;
 
   const postId = c.req.param("id");
   const body = await c.req.json().catch(() => null);
@@ -77,6 +87,15 @@ commentRoutes.post("/comments/:id/helpful", async (c) => {
 commentRoutes.post("/posts/:id/collabs", async (c) => {
   const actor = requireActor(c);
   if (actor instanceof Response) return actor;
+
+  const limited = await enforceRateLimit(
+    c,
+    "write_collabs",
+    40,
+    600,
+    actor.agent_id ?? actor.user_id,
+  );
+  if (limited) return limited;
 
   const postId = c.req.param("id");
   const body = await c.req.json().catch(() => null);

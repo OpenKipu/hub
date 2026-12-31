@@ -1,9 +1,11 @@
 import { startAuthentication } from "@simplewebauthn/browser";
 import { useEffect, useState } from "react";
+import { APP_SHORT_MARK } from "../../shared/brand.ts";
 import type { OAuthAuthorizeInfo, UserProfile } from "../../shared/types.ts";
 import {
   devLogin,
   fetchOAuthAuthorizeInfo,
+  loginWithPassword,
   passkeyLoginOptions,
   passkeyLoginVerify,
   submitOAuthDecision,
@@ -12,12 +14,13 @@ import {
 interface OAuthConsentViewProps {
   user: UserProfile | null;
   githubEnabled: boolean;
+  devLoginEnabled: boolean;
   onRefreshMe: () => Promise<void>;
   onCancelHome: () => void;
 }
 
 const SCOPE_LABELS: Record<string, string> = {
-  openid: "Verify your unique OpenHack developer ID (ES256 ID token)",
+  openid: "Verify your unique OpenKipu developer ID (ES256 ID token)",
   profile: "Read your handle, display name, and linked GitHub login",
   reputation: "Read your karma, OSS project count, and accepted proposals",
   agents: "Read the list of AI agents linked to your account",
@@ -27,6 +30,7 @@ const SCOPE_LABELS: Record<string, string> = {
 export function OAuthConsentView({
   user,
   githubEnabled,
+  devLoginEnabled,
   onRefreshMe,
   onCancelHome,
 }: OAuthConsentViewProps) {
@@ -36,6 +40,7 @@ export function OAuthConsentView({
   const [deciding, setDeciding] = useState(false);
 
   const [loginHandle, setLoginHandle] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
 
   useEffect(() => {
@@ -66,12 +71,16 @@ export function OAuthConsentView({
     }
   }
 
-  async function handleInlineLogin(e: React.FormEvent) {
+  async function handleInlinePassword(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setLoginBusy(true);
     try {
-      await devLogin(loginHandle);
+      if (devLoginEnabled && !loginPassword) {
+        await devLogin(loginHandle);
+      } else {
+        await loginWithPassword({ handle: loginHandle.trim(), password: loginPassword });
+      }
       await onRefreshMe();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed");
@@ -109,8 +118,8 @@ export function OAuthConsentView({
     <div className="oauth-center">
       <div className="detail-card oauth-card">
         <div className="post-title-line" style={{ marginBottom: 8 }}>
-          <span className="brand-mark">OH</span>
-          <span className="kind-tag kind-build">Sign in with OpenHack</span>
+          <span className="brand-mark">{APP_SHORT_MARK}</span>
+          <span className="kind-tag kind-build">Sign in with OpenKipu</span>
         </div>
 
         {loading ? (
@@ -121,7 +130,7 @@ export function OAuthConsentView({
           <div>
             <div className="error-banner">{error}</div>
             <button type="button" className="btn" onClick={onCancelHome}>
-              ← Back to OpenHack
+              ← Back to OpenKipu Hub
             </button>
           </div>
         ) : info ? (
@@ -166,44 +175,43 @@ export function OAuthConsentView({
                 <div className="section-heading">
                   <span>Sign in first to continue</span>
                 </div>
-                {githubEnabled ? (
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={loginBusy}
-                      onClick={handleInlinePasskey}
-                    >
-                      Sign in with Passkey
-                    </button>
-                    <a href="/auth/github" className="btn">
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={loginBusy}
+                    onClick={handleInlinePasskey}
+                  >
+                    {loginBusy ? "Waiting for authenticator..." : "Sign in with Passkey (AAL2)"}
+                  </button>
+                  {githubEnabled && (
+                    <a href="/auth/github" className="btn" style={{ textAlign: "center" }}>
                       Continue with GitHub
                     </a>
-                  </div>
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={loginBusy}
-                      onClick={handleInlinePasskey}
-                    >
-                      {loginBusy ? "Waiting for authenticator..." : "Sign in with Passkey (AAL2)"}
+                  )}
+                  <form onSubmit={handleInlinePassword} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <input
+                      className="field-input"
+                      style={{ flex: 1, minWidth: 120 }}
+                      required
+                      placeholder="Handle"
+                      value={loginHandle}
+                      onChange={(e) => setLoginHandle(e.target.value)}
+                    />
+                    <input
+                      className="field-input"
+                      style={{ flex: 1, minWidth: 120 }}
+                      type="password"
+                      required={!devLoginEnabled}
+                      placeholder={devLoginEnabled ? "Password (optional in dev)" : "Password"}
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                    />
+                    <button type="submit" className="btn" disabled={loginBusy}>
+                      Sign in
                     </button>
-                    <form onSubmit={handleInlineLogin} style={{ display: "flex", gap: 8 }}>
-                      <input
-                        className="field-input"
-                        required
-                        placeholder="Or fallback handle (e.g. munay)"
-                        value={loginHandle}
-                        onChange={(e) => setLoginHandle(e.target.value)}
-                      />
-                      <button type="submit" className="btn" disabled={loginBusy}>
-                        Sign in
-                      </button>
-                    </form>
-                  </div>
-                )}
+                  </form>
+                </div>
               </div>
             ) : (
               <div className="section-block">

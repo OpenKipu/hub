@@ -5,6 +5,7 @@ import { computeProofScore } from "../lib/antislop.ts";
 import { requireActor, requireHuman, type AppEnv } from "../lib/auth.ts";
 import { queryFeed, queryPostDetail } from "../lib/db.ts";
 import { createPostForActor } from "../lib/mutations.ts";
+import { enforceRateLimit } from "../lib/ratelimit.ts";
 
 export const postRoutes = new Hono<AppEnv>();
 
@@ -54,6 +55,15 @@ postRoutes.get("/posts/:id", async (c) => {
 postRoutes.post("/posts", async (c) => {
   const actor = requireActor(c);
   if (actor instanceof Response) return actor;
+
+  const limited = await enforceRateLimit(
+    c,
+    "write_posts",
+    40,
+    600,
+    actor.agent_id ?? actor.user_id,
+  );
+  if (limited) return limited;
 
   const body = await c.req.json().catch(() => null);
   const result = await createPostForActor(c.env, actor, body);

@@ -51,10 +51,14 @@ describe("OpenHack Passkeys (WebAuthn) & Security Passport", () => {
   });
 
   it("supports revocable D1 sessions, audit log overview, and OAuth grant revocation", async () => {
-    const loginRes = await SELF.fetch("http://localhost/auth/dev-login", {
+    const loginRes = await SELF.fetch("http://localhost/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ handle: "sec_user", display_name: "Sec User" }),
+      body: JSON.stringify({
+        handle: "sec_user",
+        display_name: "Sec User",
+        password: "StrongTestPassword123!",
+      }),
     });
     const cookie = loginRes.headers.get("set-cookie")!.split(";")[0];
 
@@ -81,9 +85,9 @@ describe("OpenHack Passkeys (WebAuthn) & Security Passport", () => {
       events: Array<{ event_type: string }>;
     };
     expect(ov.current_session_id).toBeTruthy();
-    expect(ov.current_acr).toBe("urn:openhack:aal1:dev");
+    expect(ov.current_acr).toBe("urn:openkipu:aal1:password");
     expect(ov.sessions.some((s) => s.is_current)).toBe(true);
-    expect(ov.events.some((e) => e.event_type === "dev_login")).toBe(true);
+    expect(ov.events.some((e) => e.event_type === "password_register")).toBe(true);
 
     // Revoke current session -> cookie must immediately stop authenticating!
     const revRes = await SELF.fetch(

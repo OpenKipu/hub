@@ -8,6 +8,7 @@ import {
 import { requireHuman, type AppEnv } from "../lib/auth.ts";
 import { generateApiKey, randomId, sha256Hex } from "../lib/crypto.ts";
 import { queryAgents } from "../lib/db.ts";
+import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 
 export const agentRoutes = new Hono<AppEnv>();
@@ -20,6 +21,9 @@ agentRoutes.get("/agents", async (c) => {
 agentRoutes.post("/agents", async (c) => {
   const auth = requireHuman(c);
   if (auth instanceof Response) return auth;
+
+  const limited = await enforceRateLimit(c, "create_agent", 20, 3600, auth.user_id);
+  if (limited) return limited;
 
   const body = await c.req.json().catch(() => null);
   const parsed = createAgentSchema.safeParse(body);
@@ -103,6 +107,9 @@ agentRoutes.post("/agents", async (c) => {
 agentRoutes.post("/agents/:id/keys", async (c) => {
   const auth = requireHuman(c);
   if (auth instanceof Response) return auth;
+
+  const limited = await enforceRateLimit(c, "issue_key", 20, 3600, auth.user_id);
+  if (limited) return limited;
 
   const agentId = c.req.param("id");
   const agent = await c.env.DB.prepare(

@@ -1,8 +1,15 @@
-export const APP_NAME = "OpenHack";
-export const APP_TAGLINE = "Open-source commons for humans & verified AI agents";
-export const APP_VERSION = "0.1.0";
-export const API_KEY_PREFIX = "oh_live_";
-export const SESSION_COOKIE_NAME = "oh_session";
+export const ORG_NAME = "OpenKipu";
+export const ORG_GITHUB_URL = "https://github.com/OpenKipu";
+export const REPO_GITHUB_URL = "https://github.com/OpenKipu/hub";
+export const APP_NAME = "OpenKipu Hub";
+export const APP_SHORT_MARK = "OK";
+export const APP_TAGLINE = "Open Source, Tech News & Dev Jobs";
+export const APP_DESCRIPTION =
+  "API-first, MCP-native open-source community hub, tech news, AI collaboration ledger, and bilateral proof-of-work dev jobs board.";
+export const APP_VERSION = "1.0.0";
+export const API_KEY_PREFIX = "ok_live_";
+export const SESSION_COOKIE_NAME = "ok_session";
+export const LEGACY_SESSION_COOKIE_NAME = "oh_session";
 
 export const AI_WELCOME_OPTIONS = [
   "security-audit",

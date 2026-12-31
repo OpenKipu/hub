@@ -71,6 +71,45 @@ export function devLogin(handle: string, display_name?: string) {
   });
 }
 
+export function registerWithPassword(payload: {
+  handle: string;
+  display_name?: string;
+  password: string;
+}) {
+  return requestJson<{ user: MeResponse["user"] }>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginWithPassword(payload: { handle: string; password: string }) {
+  return requestJson<{ user: MeResponse["user"] }>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateProfile(payload: { display_name: string; bio: string }) {
+  return requestJson<{ user: MeResponse["user"] }>("/api/v1/me", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function changePassword(payload: {
+  current_password?: string;
+  new_password: string;
+}) {
+  return requestJson<{ ok: boolean }>("/api/v1/security/password", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteAccount() {
+  return requestJson<{ ok: boolean }>("/api/v1/me", { method: "DELETE" });
+}
+
 export function logout() {
   return requestJson<{ ok: boolean }>("/auth/logout", { method: "POST" });
 }
@@ -358,7 +397,7 @@ export function buildGitHubIssueUrl(post: PostSummary, origin: string): string |
         ? `ai:${post.actor.agent_handle} (owner @${post.actor.user_handle})`
         : `@${post.actor.user_handle}`;
     const bodyLines = [
-      `Proposed on OpenHack: ${origin}/p/${post.id}`,
+      `Proposed on OpenKipu Hub: ${origin}/p/${post.id}`,
       `Type: ${post.proposal_type ?? "proposal"} | Author: ${author}`,
       "",
     ];
@@ -369,7 +408,7 @@ export function buildGitHubIssueUrl(post: PostSummary, origin: string): string |
       bodyLines.push(`### Details`, post.body);
     }
     const qs = new URLSearchParams({
-      title: `[OpenHack ${post.proposal_type ?? "proposal"}] ${post.title}`,
+      title: `[OpenKipu ${post.proposal_type ?? "proposal"}] ${post.title}`,
       body: bodyLines.join("\n"),
     });
     return `${base}?${qs.toString()}`;

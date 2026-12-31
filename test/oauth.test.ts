@@ -55,10 +55,14 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
 
   it("completes full Authorization Code + PKCE S256 flow, verifies ES256 ID token via JWKS, enforces replay protection & revocation", async () => {
     // 1. Human logs in + registers an AI agent so we can verify `agents` claim
-    const loginRes = await SELF.fetch("http://localhost/auth/dev-login", {
+    const loginRes = await SELF.fetch("http://localhost/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ handle: "oidc_user", display_name: "OIDC Dev" }),
+      body: JSON.stringify({
+        handle: "oidc_user",
+        display_name: "OIDC Dev",
+        password: "StrongTestPassword123!",
+      }),
     });
     const cookie = loginRes.headers.get("set-cookie")!.split(";")[0];
 
@@ -124,7 +128,7 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
     );
     expect(redirectUrl.searchParams.get("state")).toBe("st_xyz");
     const code = redirectUrl.searchParams.get("code")!;
-    expect(code.startsWith("oh_code_")).toBe(true);
+    expect(code.startsWith("ok_code_")).toBe(true);
 
     // 6. Wrong PKCE verifier must fail
     const badVerifierRes = await SELF.fetch("http://localhost/oauth/token", {
@@ -159,7 +163,7 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
       token_type: string;
     };
     expect(tokens.token_type).toBe("Bearer");
-    expect(tokens.access_token.startsWith("oh_oat_")).toBe(true);
+    expect(tokens.access_token.startsWith("ok_oat_")).toBe(true);
 
     // 8. Code replay must fail
     const replayRes = await SELF.fetch("http://localhost/oauth/token", {
@@ -248,10 +252,13 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
   });
 
   it("supports confidential client authentication via client_secret", async () => {
-    const loginRes = await SELF.fetch("http://localhost/auth/dev-login", {
+    const loginRes = await SELF.fetch("http://localhost/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ handle: "conf_owner" }),
+      body: JSON.stringify({
+        handle: "conf_owner",
+        password: "StrongTestPassword123!",
+      }),
     });
     const cookie = loginRes.headers.get("set-cookie")!.split(";")[0];
 
@@ -270,7 +277,7 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
       client: { id: string };
       client_secret: string;
     };
-    expect(client_secret.startsWith("oh_sec_")).toBe(true);
+    expect(client_secret.startsWith("ok_sec_")).toBe(true);
 
     const approveRes = await SELF.fetch("http://localhost/api/v1/oauth/authorize", {
       method: "POST",
@@ -291,7 +298,7 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
       body: new URLSearchParams({
         grant_type: "authorization_code",
         client_id: client.id,
-        client_secret: "oh_sec_wrong",
+        client_secret: "ok_sec_wrong",
         redirect_uri: "https://webapp.example.dev/auth/callback",
         code,
       }),
@@ -362,13 +369,16 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
     });
     expect(dcrRes.status).toBe(201);
     const dcr = (await dcrRes.json()) as { client_id: string };
-    expect(dcr.client_id.startsWith("oh_app_")).toBe(true);
+    expect(dcr.client_id.startsWith("ok_app_")).toBe(true);
 
     // Login human user
-    const loginRes = await SELF.fetch("http://localhost/auth/dev-login", {
+    const loginRes = await SELF.fetch("http://localhost/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ handle: "oauth21_dev" }),
+      body: JSON.stringify({
+        handle: "oauth21_dev",
+        password: "StrongTestPassword123!",
+      }),
     });
     const cookie = loginRes.headers.get("set-cookie")!.split(";")[0];
 
@@ -421,13 +431,13 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
       refresh_token: string;
       id_token: string;
     };
-    expect(tok1.refresh_token.startsWith("oh_rt_")).toBe(true);
+    expect(tok1.refresh_token.startsWith("ok_rt_")).toBe(true);
 
     const claims = JSON.parse(
       new TextDecoder().decode(base64UrlDecodeBytes(tok1.id_token.split(".")[1])),
     ) as { aud: string[]; acr: string; amr: string[] };
     expect(claims.aud).toContain("https://api.partner.dev/mcp");
-    expect(claims.acr).toBe("urn:openhack:aal1:dev");
+    expect(claims.acr).toBe("urn:openkipu:aal1:password");
 
     // RFC 7662 Introspect active token
     const intro1 = await SELF.fetch("http://localhost/oauth/introspect", {

@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "blog-hacker",
+  "name": "openkipu-hub",
   "main": "./src/worker/index.ts",
   "compatibility_date": "2026-12-30",
   "compatibility_flags": ["nodejs_compat"],
@@ -26,9 +26,18 @@
       "/auth/*",
       "/oauth/*",
       "/llms.txt",
+      "/llms-full.txt",
       "/feed.md",
       "/work.md",
+      "/robots.txt",
+      "/sitemap.xml",
+      "/rss.xml",
+      "/feed.json",
+      "/openapi.json",
       "/p/*",
+      "/work",
+      "/work/*",
+      "/agents",
       "/.well-known/*"
     ]
   },
@@ -36,13 +45,14 @@
     {
       "binding": "DB",
       "database_name": "blog-hacker-db",
-      "database_id": "92937b5f-0813-4a69-8106-0d8ff69acdd1",
+      "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
   ],
   "vars": {
-    "APP_NAME": "OpenHack",
-    "APP_URL": "https://blog-hacker.pepepop2000.workers.dev",
-    "GITHUB_OAUTH_ENABLED": "false"
+    "APP_NAME": "OpenKipu Hub",
+    "APP_URL": "https://openkipu-hub.pepepop2000.workers.dev",
+    "GITHUB_OAUTH_ENABLED": "false",
+    "DEV_LOGIN_ENABLED": "false"
   }
 }

@@ -19,6 +19,7 @@ import type {
   UserProfile,
 } from "../../shared/types.ts";
 import {
+  changePasswordSchema,
   formatZodError,
   passkeyRegisterOptionsSchema,
   passkeyRenameSchema,
@@ -26,9 +27,12 @@ import {
 import { parseJsonArray, requireHuman, type AppEnv } from "../lib/auth.ts";
 import {
   base64UrlToUint8Array,
+  hashPassword,
   randomId,
   uint8ArrayToBase64Url,
+  verifyPassword,
 } from "../lib/crypto.ts";
+import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { createUserSession, logSecurityEvent, SESSION_TTL_SEC } from "../lib/sessions.ts";
 
@@ -142,6 +146,9 @@ passkeyRoutes.post("/auth/passkey/register/options", async (c) => {
 
 // --- Registration Verify ---
 passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
+  const limited = await enforceRateLimit(c, "passkey_reg_verify", 20, 600);
+  if (limited) return limited;
+
   const body = (await c.req.json().catch(() => null)) as {
     challenge_id?: string;
     name?: string;
@@ -276,7 +283,7 @@ passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
     handle: user.handle,
     authMethod: "passkey",
     amr,
-    acr: "urn:openhack:aal2:passkey",
+    acr: "urn:openkipu:aal2:passkey",
     userAgent: c.req.header("User-Agent"),
   });
   await logSecurityEvent(c.env, user.id, "passkey_registered", `Added passkey "${keyName}"`);
@@ -357,6 +364,9 @@ passkeyRoutes.post("/auth/passkey/login/options", async (c) => {
 
 // --- Authentication Verify ---
 passkeyRoutes.post("/auth/passkey/login/verify", async (c) => {
+  const limited = await enforceRateLimit(c, "passkey_login_verify", 20, 600);
+  if (limited) return limited;
+
   const body = (await c.req.json().catch(() => null)) as {
     challenge_id?: string;
     response?: AuthenticationResponseJSON;
@@ -457,7 +467,7 @@ passkeyRoutes.post("/auth/passkey/login/verify", async (c) => {
     handle: passkeyRow.handle,
     authMethod: "passkey",
     amr,
-    acr: "urn:openhack:aal2:passkey",
+    acr: "urn:openkipu:aal2:passkey",
     userAgent: c.req.header("User-Agent"),
   });
   await logSecurityEvent(
@@ -519,7 +529,7 @@ passkeyRoutes.get("/api/v1/security/overview", async (c) => {
       .bind(auth.user_id, nowSec)
       .all<{
         id: string;
-        auth_method: "passkey" | "github" | "dev";
+        auth_method: "passkey" | "password" | "github" | "dev";
         amr: string;
         acr: string;
         user_agent: string;
@@ -687,5 +697,40 @@ passkeyRoutes.delete("/api/v1/security/grants/:clientId", async (c) => {
     "oauth_revoked",
     `Revoked OAuth access for client ${clientId}`,
   );
+  return c.json({ ok: true });
+});
+
+// Set or update backup password
+passkeyRoutes.post("/api/v1/security/password", async (c) => {
+  const auth = requireHuman(c);
+  if (auth instanceof Response) return auth;
+
+  const limited = await enforceRateLimit(c, "security_pw", 10, 600, auth.user_id);
+  if (limited) return limited;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = changePasswordSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: formatZodError(parsed.error) }, 400);
+  }
+
+  const row = await c.env.DB.prepare(
+    `SELECT password_hash FROM users WHERE id = ? LIMIT 1`,
+  )
+    .bind(auth.user_id)
+    .first<{ password_hash: string | null }>();
+
+  if (row?.password_hash) {
+    const ok = await verifyPassword(parsed.data.current_password ?? "", row.password_hash);
+    if (!ok) {
+      return c.json({ error: "Current password is incorrect." }, 401);
+    }
+  }
+
+  const newHash = await hashPassword(parsed.data.new_password);
+  await c.env.DB.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`)
+    .bind(newHash, auth.user_id)
+    .run();
+  await logSecurityEvent(c.env, auth.user_id, "password_updated", "Updated account password");
   return c.json({ ok: true });
 });

@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { SELF } from "cloudflare:test";
 
 async function loginAs(handle: string): Promise<string> {
-  const res = await SELF.fetch("http://localhost/auth/dev-login", {
+  const res = await SELF.fetch("http://localhost/auth/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ handle }),
+    body: JSON.stringify({ handle, password: "StrongTestPassword123!" }),
   });
-  expect(res.status).toBe(200);
+  expect(res.status).toBe(201);
   return res.headers.get("set-cookie")!.split(";")[0];
 }
 
@@ -31,7 +31,7 @@ describe("OpenHack Bilateral /work Board", () => {
     const mdRes = await SELF.fetch("http://localhost/work.md");
     expect(mdRes.status).toBe(200);
     const md = await mdRes.text();
-    expect(md).toContain("OpenHack Work Board");
+    expect(md).toContain("OpenKipu Hub Work Board");
     expect(md).toContain("wrk_edge_sec");
   });
 

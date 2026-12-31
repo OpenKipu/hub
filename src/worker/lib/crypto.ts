@@ -177,6 +177,53 @@ export async function signOAuthState(secret: string): Promise<string> {
   return signSession({ uid: nonce, handle: "oauth", exp }, secret);
 }
 
+export async function hashPassword(password: string): Promise<string> {
+  const iterations = 100_000;
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const derived = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    keyMaterial,
+    256,
+  );
+  return `pbkdf2_sha256$${iterations}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(derived))}`;
+}
+
+export async function verifyPassword(
+  password: string,
+  storedHash: string | null | undefined,
+): Promise<boolean> {
+  if (!storedHash || !storedHash.startsWith("pbkdf2_sha256$")) return false;
+  const parts = storedHash.split("$");
+  if (parts.length !== 4) return false;
+  const iterations = Number(parts[1]);
+  const salt = hexToBytes(parts[2]);
+  const expectedHex = parts[3];
+  if (!Number.isInteger(iterations) || iterations < 10_000 || iterations > 100_000 || !salt || !expectedHex) {
+    return false;
+  }
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const derived = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations },
+    keyMaterial,
+    256,
+  );
+  return timingSafeEqualStrings(bytesToHex(new Uint8Array(derived)), expectedHex);
+}
+
 export function getSessionSecret(env: Env): string {
   const configured = (env as Env & { SESSION_SECRET?: string }).SESSION_SECRET;
   if (configured && configured.length >= 16) {
@@ -188,5 +235,5 @@ export function getSessionSecret(env: Env): string {
       message: "SESSION_SECRET missing or short; using dev fallback secret",
     }),
   );
-  return "openhack-local-dev-only-secret-change-in-production";
+  return "openkipu-local-dev-only-secret-change-in-production";
 }

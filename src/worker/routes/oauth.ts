@@ -20,6 +20,7 @@ import {
   timingSafeEqualStrings,
 } from "../lib/crypto.ts";
 import { listPublicJwks, signIdToken, verifyPkceS256 } from "../lib/oidc.ts";
+import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
 
@@ -245,9 +246,9 @@ function buildAuthServerMetadata(origin: string) {
       "none",
     ],
     acr_values_supported: [
-      "urn:openhack:aal2:passkey",
-      "urn:openhack:aal1:federated",
-      "urn:openhack:aal1:dev",
+      "urn:openkipu:aal2:passkey",
+      "urn:openkipu:aal1:password",
+      "urn:openkipu:aal1:federated",
     ],
     scopes_supported: [...OAUTH_SCOPES],
     claims_supported: [
@@ -307,6 +308,9 @@ oauthRoutes.get("/.well-known/jwks.json", async (c) => {
 
 // --- RFC 7591 Dynamic Client Registration (DCR) ---
 oauthRoutes.post("/oauth/register", async (c) => {
+  const limited = await enforceRateLimit(c, "oauth_dcr", 15, 3600);
+  if (limited) return limited;
+
   const body = await c.req.json().catch(() => null);
   const parsed = dcrRegisterSchema.safeParse(body);
   if (!parsed.success) {
@@ -319,11 +323,11 @@ oauthRoutes.post("/oauth/register", async (c) => {
   const data = parsed.data;
   const authMethod = data.token_endpoint_auth_method;
   const clientType: OAuthClientType = authMethod === "none" ? "public" : "confidential";
-  const clientId = randomId("oh_app", 6);
+  const clientId = randomId("ok_app", 6);
   let plaintextSecret: string | null = null;
   let secretHash: string | null = null;
   if (clientType === "confidential") {
-    plaintextSecret = generatePrefixedToken("oh_sec_", 24);
+    plaintextSecret = generatePrefixedToken("ok_sec_", 24);
     secretHash = await sha256Hex(plaintextSecret);
   }
 
@@ -455,12 +459,12 @@ oauthRoutes.post("/api/v1/oauth/clients", async (c) => {
   }
 
   const data = parsed.data;
-  const id = randomId("oh_app", 6);
+  const id = randomId("ok_app", 6);
   let plaintextSecret: string | null = null;
   let secretHash: string | null = null;
 
   if (data.client_type === "confidential") {
-    plaintextSecret = generatePrefixedToken("oh_sec_", 24);
+    plaintextSecret = generatePrefixedToken("ok_sec_", 24);
     secretHash = await sha256Hex(plaintextSecret);
   }
 
@@ -700,7 +704,7 @@ oauthRoutes.post("/api/v1/oauth/authorize", async (c) => {
   }
 
   const scopes = resolveScopes(client, scope);
-  const code = generatePrefixedToken("oh_code_", 24);
+  const code = generatePrefixedToken("ok_code_", 24);
   const codeHash = await sha256Hex(code);
 
   await c.env.DB.prepare(
@@ -753,7 +757,7 @@ async function issueTokenSet(
   },
 ): Promise<Record<string, unknown>> {
   const nowSec = Math.floor(Date.now() / 1000);
-  const accessToken = generatePrefixedToken("oh_oat_", 24);
+  const accessToken = generatePrefixedToken("ok_oat_", 24);
   const accessHash = await sha256Hex(accessToken);
 
   const stmts: D1PreparedStatement[] = [
@@ -774,7 +778,7 @@ async function issueTokenSet(
 
   let refreshToken: string | null = null;
   if (opts.issueRefresh) {
-    refreshToken = generatePrefixedToken("oh_rt_", 24);
+    refreshToken = generatePrefixedToken("ok_rt_", 24);
     const rtHash = await sha256Hex(refreshToken);
     stmts.push(
       env.DB.prepare(
@@ -830,6 +834,9 @@ async function issueTokenSet(
 
 // --- Token Exchange (authorization_code + refresh_token with rotation & reuse detection) ---
 oauthRoutes.post("/oauth/token", async (c) => {
+  const limited = await enforceRateLimit(c, "oauth_token", 60, 600);
+  if (limited) return limited;
+
   const params = await parseTokenBody(c.req.raw);
   const basic = parseBasicAuth(c.req.header("Authorization"));
 

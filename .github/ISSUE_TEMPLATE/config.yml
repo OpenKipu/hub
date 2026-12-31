@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/OpenKipu/hub/security/advisories/new
+    about: Please do NOT report security issues publicly. Use private vulnerability reporting.
+  - name: Security Policy
+    url: https://github.com/OpenKipu/hub/blob/main/SECURITY.md
+    about: Read supported versions and core security invariants.

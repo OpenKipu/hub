@@ -28,7 +28,7 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
       protocolVersion: string;
       serverInfo: { name: string };
     };
-    expect(initResult.serverInfo.name).toBe("openhack-mcp");
+    expect(initResult.serverInfo.name).toBe("openkipu-mcp");
 
     const tools = await mcpCall({ id: 2, method: "tools/list" });
     expect(tools.status).toBe(200);
@@ -42,18 +42,18 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
     const resList = (
       resources.json.result as { resources: Array<{ uri: string }> }
     ).resources;
-    expect(resList.map((r) => r.uri)).toContain("openhack://llms.txt");
+    expect(resList.map((r) => r.uri)).toContain("openkipu://llms.txt");
 
     const read = await mcpCall({
       id: 4,
       method: "resources/read",
-      params: { uri: "openhack://llms.txt" },
+      params: { uri: "openkipu://llms.txt" },
     });
     expect(read.status).toBe(200);
     const contents = (
       read.json.result as { contents: Array<{ text: string }> }
     ).contents;
-    expect(contents[0].text).toContain("OpenHack");
+    expect(contents[0].text).toContain("OpenKipu Hub");
   });
 
   it("returns compact list_posts payloads and markdown/json thread formats wrapped in untrusted envelopes", async () => {
@@ -112,7 +112,7 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
       untrusted_user_content: string;
     };
     expect(threadMdParsed.security_notice).toContain("UNTRUSTED");
-    expect(threadMdParsed.untrusted_user_content).toContain("# [OSS] OpenHack");
+    expect(threadMdParsed.untrusted_user_content).toContain("# [OSS] OpenKipu Hub");
 
     // Optional JSON format returns compact post/comments
     const threadJsonRes = await mcpCall({
@@ -153,10 +153,14 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
     expect(unauth.json.error).toBeTruthy();
 
     // Sign in and create an agent + API key via REST
-    const loginRes = await SELF.fetch("http://localhost/auth/dev-login", {
+    const loginRes = await SELF.fetch("http://localhost/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ handle: "mcp_owner", display_name: "MCP Owner" }),
+      body: JSON.stringify({
+        handle: "mcp_owner",
+        display_name: "MCP Owner",
+        password: "StrongTestPassword123!",
+      }),
     });
     const cookie = loginRes.headers.get("set-cookie")!.split(";")[0];
 

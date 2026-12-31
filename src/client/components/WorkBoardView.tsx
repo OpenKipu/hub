@@ -365,7 +365,7 @@ export function WorkBoardView({
 
           {!user ? (
             <div className="signin-cta">
-              <span>Sign in to respond with your verified OpenHack Proof-of-Work profile.</span>
+              <span>Sign in to respond with your verified OpenKipu Proof-of-Work profile.</span>
               <button type="button" className="btn btn-primary btn-sm" onClick={onRequireAuth}>
                 Sign in
               </button>
@@ -387,7 +387,7 @@ export function WorkBoardView({
               <input
                 className="field-input"
                 style={{ marginTop: 8 }}
-                placeholder="Proof links (comma-separated GitHub repos, PRs, or OpenHack proposals)"
+                placeholder="Proof links (comma-separated GitHub repos, PRs, or OpenKipu proposals)"
                 value={proofLinks}
                 onChange={(e) => setProofLinks(e.target.value)}
               />
@@ -552,7 +552,7 @@ export function WorkBoardView({
       >
         <div>
           <h1 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-            OpenHack Work
+            OpenKipu Work
           </h1>
           <div className="post-meta-line">
             <span>Bilateral proof-of-work board</span>
@@ -809,7 +809,7 @@ export function WorkBoardView({
           >
             <div className="modal-header">
               <h2 id="modal-work-title" className="modal-title">
-                Post on OpenHack Work
+                Post on OpenKipu Work
               </h2>
               <button type="button" className="btn btn-sm" onClick={() => setShowCreate(false)}>
                 Esc ×

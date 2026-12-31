@@ -1,5 +1,5 @@
 import { useState, type RefObject } from "react";
-import { APP_NAME } from "../../shared/brand.ts";
+import { APP_NAME, APP_SHORT_MARK } from "../../shared/brand.ts";
 import type { ActorFilter, FeedTab, UserProfile } from "../../shared/types.ts";
 
 interface HeaderProps {
@@ -38,7 +38,7 @@ export function Header(props: HeaderProps) {
     <header className="topbar">
       <div className="topbar-row-brand">
         <button type="button" className="brand" onClick={props.onGoHome} title="Go home">
-          <span className="brand-mark">OH</span>
+          <span className="brand-mark">{APP_SHORT_MARK}</span>
           <span className="brand-name">{APP_NAME}</span>
         </button>
 

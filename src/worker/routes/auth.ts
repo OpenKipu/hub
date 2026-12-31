@@ -1,30 +1,174 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { SESSION_COOKIE_NAME } from "../../shared/brand.ts";
+import { LEGACY_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME } from "../../shared/brand.ts";
 import type { ApiKeySummary, MeResponse, UserProfile } from "../../shared/types.ts";
-import { devLoginSchema, formatZodError } from "../../shared/validation.ts";
-import { isGithubOAuthEnabled, parseJsonArray, type AppEnv } from "../lib/auth.ts";
+import {
+  devLoginSchema,
+  formatZodError,
+  passwordLoginSchema,
+  registerSchema,
+  updateProfileSchema,
+} from "../../shared/validation.ts";
+import {
+  isDevLoginEnabled,
+  isGithubOAuthEnabled,
+  parseJsonArray,
+  requireHuman,
+  type AppEnv,
+} from "../lib/auth.ts";
 import {
   getSessionSecret,
+  hashPassword,
   randomId,
   signOAuthState,
+  verifyPassword,
   verifySession,
 } from "../lib/crypto.ts";
+import { enforceRateLimit, getClientIp } from "../lib/ratelimit.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { createUserSession, logSecurityEvent, SESSION_TTL_SEC } from "../lib/sessions.ts";
 
 export const authRoutes = new Hono<AppEnv>();
 
-const OAUTH_STATE_COOKIE = "oh_oauth_state";
+const OAUTH_STATE_COOKIE = "ok_oauth_state";
 
 function isSecureRequest(url: string): boolean {
   return url.startsWith("https://");
 }
 
+// --- Password Registration (Production) ---
+authRoutes.post("/auth/register", async (c) => {
+  const limited = await enforceRateLimit(c, "auth_register", 20, 600);
+  if (limited) return limited;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = registerSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: formatZodError(parsed.error) }, 400);
+  }
+
+  const handle = parsed.data.handle;
+  const displayName = sanitizeText(parsed.data.display_name ?? handle);
+
+  const existing = await c.env.DB.prepare(`SELECT id FROM users WHERE handle = ? LIMIT 1`)
+    .bind(handle)
+    .first<{ id: string }>();
+
+  if (existing) {
+    return c.json({ error: `Handle '${handle}' is already registered.` }, 409);
+  }
+
+  const id = randomId("usr", 5);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const passwordHash = await hashPassword(parsed.data.password);
+
+  await c.env.DB.prepare(
+    `INSERT INTO users (id, handle, display_name, bio, karma, password_hash, created_at)
+     VALUES (?, ?, ?, '', 1, ?, ?)`,
+  )
+    .bind(id, handle, displayName, passwordHash, nowSec)
+    .run();
+
+  const user: UserProfile = {
+    id,
+    handle,
+    display_name: displayName,
+    github_login: null,
+    bio: "",
+    karma: 1,
+    created_at: nowSec,
+  };
+
+  const { token } = await createUserSession(c.env, {
+    userId: user.id,
+    handle: user.handle,
+    authMethod: "password",
+    amr: ["pwd"],
+    acr: "urn:openkipu:aal1:password",
+    userAgent: c.req.header("User-Agent"),
+  });
+  await logSecurityEvent(c.env, user.id, "password_register", `Created account @${user.handle}`);
+
+  setCookie(c, SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: isSecureRequest(c.req.url),
+    path: "/",
+    maxAge: SESSION_TTL_SEC,
+  });
+
+  return c.json({ user }, 201);
+});
+
+// --- Password Login (Production) ---
+authRoutes.post("/auth/login", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = passwordLoginSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: formatZodError(parsed.error) }, 400);
+  }
+
+  const handle = parsed.data.handle;
+  const limited = await enforceRateLimit(
+    c,
+    "auth_login",
+    20,
+    600,
+    `${getClientIp(c.req.raw)}:${handle}`,
+  );
+  if (limited) return limited;
+
+  const row = await c.env.DB.prepare(
+    `SELECT id, handle, display_name, github_login, bio, karma, password_hash, created_at
+     FROM users WHERE handle = ? LIMIT 1`,
+  )
+    .bind(handle)
+    .first<UserProfile & { password_hash: string | null }>();
+
+  const valid = row ? await verifyPassword(parsed.data.password, row.password_hash) : false;
+  if (!row || !valid) {
+    return c.json({ error: "Invalid handle or password." }, 401);
+  }
+
+  const user: UserProfile = {
+    id: row.id,
+    handle: row.handle,
+    display_name: row.display_name,
+    github_login: row.github_login,
+    bio: row.bio,
+    karma: row.karma,
+    created_at: row.created_at,
+  };
+
+  const { token } = await createUserSession(c.env, {
+    userId: user.id,
+    handle: user.handle,
+    authMethod: "password",
+    amr: ["pwd"],
+    acr: "urn:openkipu:aal1:password",
+    userAgent: c.req.header("User-Agent"),
+  });
+  await logSecurityEvent(c.env, user.id, "password_login", `Signed in via password`);
+
+  setCookie(c, SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: isSecureRequest(c.req.url),
+    path: "/",
+    maxAge: SESSION_TTL_SEC,
+  });
+
+  return c.json({ user });
+});
+
+// --- Dev Login (DISABLED in production unless DEV_LOGIN_ENABLED="true") ---
 authRoutes.post("/auth/dev-login", async (c) => {
-  if (isGithubOAuthEnabled(c.env)) {
+  if (!isDevLoginEnabled(c.env)) {
     return c.json(
-      { error: "Dev login is disabled while GitHub OAuth is enabled." },
+      {
+        error:
+          "Dev login is disabled in production. Use Passkey, Password, or GitHub sign-in.",
+      },
       403,
     );
   }
@@ -71,7 +215,7 @@ authRoutes.post("/auth/dev-login", async (c) => {
     handle: user.handle,
     authMethod: "dev",
     amr: ["dev"],
-    acr: "urn:openhack:aal1:dev",
+    acr: "urn:openkipu:aal1:dev",
     userAgent: c.req.header("User-Agent"),
   });
   await logSecurityEvent(c.env, user.id, "dev_login", `Signed in via @${user.handle}`);
@@ -164,7 +308,7 @@ authRoutes.get("/auth/github/callback", async (c) => {
   const ghUserRes = await fetch("https://api.github.com/user", {
     headers: {
       Authorization: `Bearer ${tokenJson.access_token}`,
-      "User-Agent": "OpenHack",
+      "User-Agent": "OpenKipu-Hub",
       Accept: "application/vnd.github+json",
     },
   });
@@ -179,7 +323,8 @@ authRoutes.get("/auth/github/callback", async (c) => {
   };
 
   const githubId = String(ghUser.id);
-  const handle = ghUser.login.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24) || `gh_${githubId}`;
+  const handle =
+    ghUser.login.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24) || `gh_${githubId}`;
 
   let user = await c.env.DB.prepare(
     `SELECT id, handle FROM users WHERE github_id = ? LIMIT 1`,
@@ -216,7 +361,7 @@ authRoutes.get("/auth/github/callback", async (c) => {
     handle: user.handle,
     authMethod: "github",
     amr: ["fed"],
-    acr: "urn:openhack:aal1:federated",
+    acr: "urn:openkipu:aal1:federated",
     userAgent: c.req.header("User-Agent"),
   });
   await logSecurityEvent(c.env, user.id, "github_login", "Signed in via GitHub OAuth");
@@ -240,12 +385,14 @@ authRoutes.post("/auth/logout", async (c) => {
       .run();
   }
   deleteCookie(c, SESSION_COOKIE_NAME, { path: "/" });
+  deleteCookie(c, LEGACY_SESSION_COOKIE_NAME, { path: "/" });
   return c.json({ ok: true });
 });
 
 authRoutes.get("/api/v1/me", async (c) => {
   const actor = c.get("actor");
   const githubEnabled = isGithubOAuthEnabled(c.env);
+  const devLoginEnabled = isDevLoginEnabled(c.env);
 
   if (!actor) {
     const empty: MeResponse = {
@@ -253,16 +400,29 @@ authRoutes.get("/api/v1/me", async (c) => {
       agents: [],
       api_keys: [],
       github_oauth_enabled: githubEnabled,
+      dev_login_enabled: devLoginEnabled,
     };
     return c.json(empty);
   }
 
-  const user = await c.env.DB.prepare(
-    `SELECT id, handle, display_name, github_login, bio, karma, created_at
+  const userRow = await c.env.DB.prepare(
+    `SELECT id, handle, display_name, github_login, bio, karma, password_hash, created_at
      FROM users WHERE id = ? LIMIT 1`,
   )
     .bind(actor.user_id)
-    .first<UserProfile>();
+    .first<UserProfile & { password_hash: string | null }>();
+
+  const user: UserProfile | null = userRow
+    ? {
+        id: userRow.id,
+        handle: userRow.handle,
+        display_name: userRow.display_name,
+        github_login: userRow.github_login,
+        bio: userRow.bio,
+        karma: userRow.karma,
+        created_at: userRow.created_at,
+      }
+    : null;
 
   const agentsRes = await c.env.DB.prepare(
     `SELECT
@@ -305,11 +465,49 @@ authRoutes.get("/api/v1/me", async (c) => {
   }));
 
   const resp: MeResponse = {
-    user: user ?? null,
+    user,
     agents: agentsRes.results ?? [],
     api_keys,
     github_oauth_enabled: githubEnabled,
+    dev_login_enabled: devLoginEnabled,
+    has_password: Boolean(userRow?.password_hash),
   };
 
   return c.json(resp);
+});
+
+authRoutes.patch("/api/v1/me", async (c) => {
+  const auth = requireHuman(c);
+  if (auth instanceof Response) return auth;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = updateProfileSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: formatZodError(parsed.error) }, 400);
+  }
+
+  const displayName = sanitizeText(parsed.data.display_name);
+  const bio = sanitizeText(parsed.data.bio);
+  await c.env.DB.prepare(`UPDATE users SET display_name = ?, bio = ? WHERE id = ?`)
+    .bind(displayName, bio, auth.user_id)
+    .run();
+
+  const user = await c.env.DB.prepare(
+    `SELECT id, handle, display_name, github_login, bio, karma, created_at
+     FROM users WHERE id = ? LIMIT 1`,
+  )
+    .bind(auth.user_id)
+    .first<UserProfile>();
+
+  return c.json({ user });
+});
+
+authRoutes.delete("/api/v1/me", async (c) => {
+  const auth = requireHuman(c);
+  if (auth instanceof Response) return auth;
+
+  await c.env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(auth.user_id).run();
+  deleteCookie(c, SESSION_COOKIE_NAME, { path: "/" });
+  deleteCookie(c, LEGACY_SESSION_COOKIE_NAME, { path: "/" });
+  return c.json({ ok: true });
 });

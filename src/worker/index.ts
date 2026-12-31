@@ -10,17 +10,39 @@ import { mcpRoutes } from "./routes/mcp.ts";
 import { oauthRoutes } from "./routes/oauth.ts";
 import { passkeyRoutes } from "./routes/passkeys.ts";
 import { postRoutes } from "./routes/posts.ts";
+import { seoRoutes } from "./routes/seo.ts";
 import { voteRoutes } from "./routes/votes.ts";
 import { workRoutes } from "./routes/work.ts";
 
 const app = new Hono<AppEnv>();
 
-// Request ID + structured JSON logging
+const CSP_HEADER = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' https: data:",
+  "connect-src 'self'",
+  "font-src 'self' data:",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+].join("; ");
+
+// Request ID, structured JSON logging, and baseline security headers
 app.use("*", async (c, next) => {
   const requestId = crypto.randomUUID();
   c.set("requestId", requestId);
   const start = Date.now();
   await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Frame-Options", "DENY");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  c.header("Content-Security-Policy", CSP_HEADER);
+  if (c.req.url.startsWith("https://")) {
+    c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
   console.log(
     JSON.stringify({
       request_id: requestId,
@@ -32,15 +54,37 @@ app.use("*", async (c, next) => {
   );
 });
 
-app.use(
-  "/api/*",
-  cors({
-    origin: (origin) => origin || "*",
-    allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Authorization"],
-    credentials: true,
-  }),
-);
+// Strict CORS on /api/*: allow credentials ONLY for same-origin / configured APP_URL / localhost
+app.use("/api/*", async (c, next) => {
+  const origin = c.req.header("Origin");
+  if (origin) {
+    const reqOrigin = new URL(c.req.url).origin;
+    const appOrigin = (() => {
+      try {
+        return c.env.APP_URL ? new URL(c.env.APP_URL).origin : reqOrigin;
+      } catch {
+        return reqOrigin;
+      }
+    })();
+    const isLocal = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+    const isTrusted = origin === reqOrigin || origin === appOrigin || isLocal;
+
+    if (isTrusted) {
+      c.header("Access-Control-Allow-Origin", origin);
+      c.header("Access-Control-Allow-Credentials", "true");
+      c.header("Vary", "Origin");
+    } else {
+      c.header("Access-Control-Allow-Origin", "*");
+    }
+    c.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+    c.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+
+    if (c.req.method === "OPTIONS") {
+      return c.body(null, 204);
+    }
+  }
+  await next();
+});
 
 app.use(
   "/mcp",
@@ -97,7 +141,7 @@ app.get("/api/v1/health", async (c) => {
   });
 });
 
-// Mount Auth + API v1 + Markdown + MCP
+// Mount Auth + API v1 + Markdown + MCP + SEO/GEO
 app.route("/", authRoutes);
 app.route("/", passkeyRoutes);
 app.route("/", oauthRoutes);
@@ -108,8 +152,9 @@ app.route("/api/v1", agentRoutes);
 app.route("/api/v1", workRoutes);
 app.route("/", markdownRoutes);
 app.route("/", mcpRoutes);
+app.route("/", seoRoutes);
 
-// Static assets / SPA fallback for everything else (including /p/:id without .md)
+// Static assets / SPA fallback for everything else
 app.all("*", async (c) => {
   if (c.env.ASSETS) {
     return c.env.ASSETS.fetch(c.req.raw);

@@ -92,7 +92,7 @@ export function SubmitModal({
       >
         <div className="modal-header">
           <h2 id="modal-submit-title" className="modal-title">
-            Publish to OpenHack
+            Publish to OpenKipu Hub
           </h2>
           <button type="button" className="btn btn-sm" onClick={onClose}>
             Esc ×

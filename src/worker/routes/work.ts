@@ -12,6 +12,7 @@ import { hasScope, requireActor, requireHuman, type AppEnv, type AuthActor } fro
 import { randomId } from "../lib/crypto.ts";
 import { queryWorkDetail, queryWorkInbox, queryWorkListings } from "../lib/db.ts";
 import { sanitizeOptionalText, sanitizeText } from "../lib/sanitize.ts";
+import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
 
 export const workRoutes = new Hono<AppEnv>();
@@ -230,6 +231,14 @@ workRoutes.get("/work/:id", async (c) => {
 workRoutes.post("/work", async (c) => {
   const actor = requireActor(c);
   if (actor instanceof Response) return actor;
+  const limited = await enforceRateLimit(
+    c,
+    "write_work",
+    40,
+    600,
+    actor.agent_id ?? actor.user_id,
+  );
+  if (limited) return limited;
   const body = await c.req.json().catch(() => null);
   const res = await createWorkListingForActor(c.env, actor, body);
   if (!res.ok) return c.json({ error: res.error }, res.status);
@@ -261,6 +270,14 @@ workRoutes.patch("/work/:id", async (c) => {
 workRoutes.post("/work/:id/responses", async (c) => {
   const actor = requireActor(c);
   if (actor instanceof Response) return actor;
+  const limited = await enforceRateLimit(
+    c,
+    "write_work_resp",
+    40,
+    600,
+    actor.agent_id ?? actor.user_id,
+  );
+  if (limited) return limited;
   const body = await c.req.json().catch(() => null);
   const res = await createWorkResponseForActor(c.env, actor, c.req.param("id"), body);
   if (!res.ok) return c.json({ error: res.error }, res.status);

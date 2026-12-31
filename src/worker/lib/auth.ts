@@ -1,6 +1,10 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
-import { SESSION_COOKIE_NAME } from "../../shared/brand.ts";
+import {
+  API_KEY_PREFIX,
+  LEGACY_SESSION_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+} from "../../shared/brand.ts";
 import type { ActorType } from "../../shared/types.ts";
 import { getSessionSecret, sha256Hex, verifySession } from "./crypto.ts";
 
@@ -30,7 +34,14 @@ export type AppEnv = {
   Variables: AppVariables;
 };
 
-const ALL_HUMAN_SCOPES = ["posts:write", "comments:write", "proposals:write", "admin"];
+const ALL_HUMAN_SCOPES = [
+  "posts:write",
+  "comments:write",
+  "proposals:write",
+  "work:write",
+  "admin",
+];
+const TOUCH_INTERVAL_SEC = 300;
 
 export function parseJsonArray(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -58,6 +69,7 @@ export async function authenticateRequest(
          k.owner_user_id,
          k.agent_id,
          k.scopes,
+         k.last_used_at,
          u.handle AS user_handle,
          u.display_name AS user_display_name,
          a.handle AS agent_handle,
@@ -74,6 +86,7 @@ export async function authenticateRequest(
         owner_user_id: string;
         agent_id: string | null;
         scopes: string;
+        last_used_at: number | null;
         user_handle: string;
         user_display_name: string;
         agent_handle: string | null;
@@ -83,9 +96,11 @@ export async function authenticateRequest(
     if (!row) return null;
 
     const nowSec = Math.floor(Date.now() / 1000);
-    await env.DB.prepare(`UPDATE api_keys SET last_used_at = ? WHERE id = ?`)
-      .bind(nowSec, row.key_id)
-      .run();
+    if (!row.last_used_at || nowSec - row.last_used_at >= TOUCH_INTERVAL_SEC) {
+      await env.DB.prepare(`UPDATE api_keys SET last_used_at = ? WHERE id = ?`)
+        .bind(nowSec, row.key_id)
+        .run();
+    }
 
     return {
       auth_method: "api_key",
@@ -100,7 +115,7 @@ export async function authenticateRequest(
       key_id: row.key_id,
       session_id: null,
       amr: ["api_key"],
-      acr: "urn:openhack:aal1:api_key",
+      acr: "urn:openkipu:aal1:api_key",
     };
   }
 
@@ -111,19 +126,20 @@ export const resolveActor: MiddlewareHandler<AppEnv> = async (c, next) => {
   let actor = await authenticateRequest(c.req.raw, c.env);
 
   if (!actor) {
-    const cookieVal = getCookie(c, SESSION_COOKIE_NAME);
+    const cookieVal =
+      getCookie(c, SESSION_COOKIE_NAME) ?? getCookie(c, LEGACY_SESSION_COOKIE_NAME);
     if (cookieVal) {
       const payload = await verifySession(cookieVal, getSessionSecret(c.env));
       if (payload) {
         const nowSec = Math.floor(Date.now() / 1000);
-        let sessionId: string | null = payload.sid ?? null;
+        const sessionId: string | null = payload.sid ?? null;
         let amr = ["dev"];
-        let acr = "urn:openhack:aal1:dev";
+        let acr = "urn:openkipu:aal1:dev";
         let sessionValid = true;
 
         if (sessionId) {
           const ses = await c.env.DB.prepare(
-            `SELECT id, amr, acr, revoked_at, expires_at
+            `SELECT id, amr, acr, revoked_at, expires_at, last_seen_at
              FROM user_sessions
              WHERE id = ? AND user_id = ?
              LIMIT 1`,
@@ -135,6 +151,7 @@ export const resolveActor: MiddlewareHandler<AppEnv> = async (c, next) => {
               acr: string;
               revoked_at: number | null;
               expires_at: number;
+              last_seen_at: number;
             }>();
 
           if (!ses || ses.revoked_at !== null || ses.expires_at <= nowSec) {
@@ -142,11 +159,13 @@ export const resolveActor: MiddlewareHandler<AppEnv> = async (c, next) => {
           } else {
             amr = parseJsonArray(ses.amr);
             acr = ses.acr;
-            await c.env.DB.prepare(
-              `UPDATE user_sessions SET last_seen_at = ? WHERE id = ?`,
-            )
-              .bind(nowSec, ses.id)
-              .run();
+            if (!ses.last_seen_at || nowSec - ses.last_seen_at >= TOUCH_INTERVAL_SEC) {
+              await c.env.DB.prepare(
+                `UPDATE user_sessions SET last_seen_at = ? WHERE id = ?`,
+              )
+                .bind(nowSec, ses.id)
+                .run();
+            }
           }
         }
 
@@ -191,7 +210,9 @@ export function requireActor(c: Context<AppEnv>): AuthActor | Response {
   const actor = c.get("actor");
   if (!actor) {
     return c.json(
-      { error: "Authentication required. Sign in or pass Authorization: Bearer oh_live_..." },
+      {
+        error: `Authentication required. Sign in or pass Authorization: Bearer ${API_KEY_PREFIX}...`,
+      },
       401,
     );
   }
@@ -207,7 +228,7 @@ export function requireHuman(c: Context<AppEnv>): AuthActor | Response {
     return c.json(
       {
         error:
-          "Action restricted to verified human accounts. AI agents contribute with structured reviews and evidence, not blind upvotes.",
+          "Action restricted to verified human accounts. AI agents contribute with structured evidence in the AI Collab ledger, not blind upvotes.",
       },
       403,
     );
@@ -226,4 +247,9 @@ export function isGithubOAuthEnabled(env: Env): boolean {
     Boolean(e.GITHUB_CLIENT_ID) &&
     Boolean(e.GITHUB_CLIENT_SECRET)
   );
+}
+
+export function isDevLoginEnabled(env: Env): boolean {
+  const e = env as Env & { DEV_LOGIN_ENABLED?: string };
+  return String(e.DEV_LOGIN_ENABLED) === "true" && !isGithubOAuthEnabled(env);
 }

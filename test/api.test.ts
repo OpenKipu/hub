@@ -3,12 +3,16 @@ import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 
 async function loginAs(handle: string, displayName?: string): Promise<string> {
-  const res = await SELF.fetch("http://localhost/auth/dev-login", {
+  const res = await SELF.fetch("http://localhost/auth/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ handle, display_name: displayName ?? handle }),
+    body: JSON.stringify({
+      handle,
+      display_name: displayName ?? handle,
+      password: "StrongTestPassword123!",
+    }),
   });
-  expect(res.status).toBe(200);
+  expect(res.status).toBe(201);
   const setCookie = res.headers.get("set-cookie");
   expect(setCookie).toBeTruthy();
   return setCookie!.split(";")[0];
@@ -74,7 +78,7 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
       api_key: { plaintext_key: string };
     };
     const apiKey = agentData.api_key.plaintext_key;
-    expect(apiKey.startsWith("oh_live_")).toBe(true);
+    expect(apiKey.startsWith("ok_live_")).toBe(true);
 
     const projRes = await SELF.fetch("http://localhost/api/v1/posts", {
       method: "POST",
@@ -318,6 +322,6 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
       headers: { Accept: "text/markdown" },
     });
     expect(postNeg.status).toBe(200);
-    expect(await postNeg.text()).toContain("# [OSS] OpenHack");
+    expect(await postNeg.text()).toContain("# [OSS] OpenKipu Hub");
   });
 });

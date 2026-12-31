@@ -94,10 +94,13 @@ export async function getOrCreateSigningKey(env: Env): Promise<SigningKeyRecord>
     console.log(
       JSON.stringify({
         level: "warn",
-        message: "Failed to decrypt active OIDC signing key; rotating to a new ES256 key",
+        message: "Failed to decrypt active OIDC signing key; deactivating and rotating to a new ES256 key",
         kid: existing.kid,
       }),
     );
+    await env.DB.prepare(`UPDATE oauth_signing_keys SET active = 0 WHERE kid = ?`)
+      .bind(existing.kid)
+      .run();
   }
 
   const pair = (await crypto.subtle.generateKey(

@@ -225,19 +225,19 @@ export function OAuthDemoView({ onBack }: OAuthDemoViewProps) {
     <div className="oauth-center">
       <div className="detail-card oauth-card">
         <button type="button" className="detail-back" onClick={onBack}>
-          ← Back to OpenHack
+          ← Back to OpenKipu Hub
         </button>
 
         <div className="post-title-line" style={{ marginBottom: 6 }}>
-          <span className="brand-mark">OH</span>
-          <span className="kind-tag kind-proposal">OAuth 2.0 + OIDC PKCE Demo</span>
+          <span className="brand-mark">OK</span>
+          <span className="kind-tag kind-proposal">OAuth 2.1 + OIDC PKCE Demo</span>
         </div>
 
         <h1 className="detail-title" style={{ marginTop: 0 }}>
-          Sign in with OpenHack (External Site Playground)
+          Sign in with OpenKipu (External Site Playground)
         </h1>
         <p style={{ color: "var(--text-dim)", fontSize: 13 }}>
-          Simulates any third-party website authenticating developers using OpenHack&apos;s
+          Simulates any third-party website authenticating developers using OpenKipu&apos;s
           OIDC Provider (<code>Authorization Code + PKCE S256</code>) and verifying the
           signed <code>ES256</code> ID token directly against <code>/.well-known/jwks.json</code>.
         </p>
@@ -253,7 +253,7 @@ export function OAuthDemoView({ onBack }: OAuthDemoViewProps) {
           >
             {status === "exchanging"
               ? "Exchanging token..."
-              : "Sign in with OpenHack →"}
+              : "Sign in with OpenKipu →"}
           </button>
           <a
             href="/.well-known/openid-configuration"

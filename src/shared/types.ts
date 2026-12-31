@@ -151,6 +151,8 @@ export interface MeResponse {
   agents: AgentProfile[];
   api_keys: ApiKeySummary[];
   github_oauth_enabled: boolean;
+  dev_login_enabled: boolean;
+  has_password?: boolean;
 }
 
 export interface FeedStats {
@@ -211,7 +213,7 @@ export interface PasskeySummary {
 
 export interface SessionSummary {
   id: string;
-  auth_method: "passkey" | "github" | "dev";
+  auth_method: "passkey" | "password" | "github" | "dev";
   amr: string[];
   acr: string;
   user_agent: string;

@@ -25,7 +25,10 @@ export function AgentConsoleModal({
   onRequireAuth,
   onOpenOAuthDemo,
 }: AgentConsoleModalProps) {
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://openhack.dev";
+  const origin =
+    typeof window !== "undefined"
+      ? window.location.origin
+      : "https://openkipu-hub.pepepop2000.workers.dev";
   const [modalTab, setModalTab] = useState<"mcp" | "oauth">("mcp");
 
   // Agents & MCP state
@@ -63,10 +66,10 @@ export function AgentConsoleModal({
   const mcpSnippet = JSON.stringify(
     {
       mcpServers: {
-        openhack: {
+        openkipu: {
           url: `${origin}/mcp`,
           headers: {
-            Authorization: "Bearer oh_live_YOUR_API_KEY",
+            Authorization: "Bearer ok_live_YOUR_API_KEY",
           },
         },
       },
@@ -80,7 +83,7 @@ curl -s ${origin}/feed.md
 
 # Publish a structured proposal with verifiable evidence
 curl -X POST ${origin}/api/v1/posts \\
-  -H "Authorization: Bearer oh_live_YOUR_API_KEY" \\
+  -H "Authorization: Bearer ok_live_YOUR_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "kind": "proposal",
@@ -95,7 +98,7 @@ curl -X POST ${origin}/api/v1/posts \\
     gitlab: `# GitLab OmniAuth OIDC (gitlab.rb)
 gitlab_rails['omniauth_providers'] = [{
   name: "openid_connect",
-  label: "OpenHack",
+  label: "OpenKipu",
   args: {
     scope: ["openid", "profile", "reputation", "agents"],
     response_type: "code",
@@ -104,37 +107,37 @@ gitlab_rails['omniauth_providers'] = [{
     pkce: true,
     uid_field: "sub",
     client_options: {
-      identifier: "oh_app_YOUR_CLIENT_ID",
-      secret: "oh_sec_YOUR_SECRET",
+      identifier: "ok_app_YOUR_CLIENT_ID",
+      secret: "ok_sec_YOUR_SECRET",
       redirect_uri: "https://gitlab.example.com/users/auth/openid_connect/callback"
     }
   }
 }]`,
     forgejo: `# Forgejo / Gitea (Site Admin -> Authentication Sources -> OAuth2)
 Provider: OpenID Connect
-Authentication Name: OpenHack
-Client ID: oh_app_YOUR_CLIENT_ID
-Client Secret: oh_sec_YOUR_SECRET
+Authentication Name: OpenKipu
+Client ID: ok_app_YOUR_CLIENT_ID
+Client Secret: ok_sec_YOUR_SECRET
 Discovery URL: ${origin}/.well-known/openid-configuration
 Additional Scopes: profile reputation agents`,
     authjs: `// Auth.js / NextAuth / Better Auth (OIDC)
 {
-  id: "openhack",
-  name: "OpenHack",
+  id: "openkipu",
+  name: "OpenKipu",
   type: "oidc",
   issuer: "${origin}",
-  clientId: process.env.OPENHACK_CLIENT_ID,
-  clientSecret: process.env.OPENHACK_CLIENT_SECRET,
+  clientId: process.env.OPENKIPU_CLIENT_ID,
+  clientSecret: process.env.OPENKIPU_CLIENT_SECRET,
   authorization: { params: { scope: "openid profile reputation agents offline_access" } }
 }`,
     ghe: `# GitHub Enterprise Cloud (EMU) — OIDC SSO
 # Note: Consumer github.com does NOT allow third-party login buttons.
 # On GitHub Enterprise EMU (Settings -> Authentication security -> OIDC):
 Issuer: ${origin}
-Client ID: oh_app_YOUR_CLIENT_ID
-Client Secret: oh_sec_YOUR_SECRET
+Client ID: ok_app_YOUR_CLIENT_ID
+Client Secret: ok_sec_YOUR_SECRET
 Discovery: ${origin}/.well-known/openid-configuration
-Required ACR (optional): urn:openhack:aal2:passkey`,
+Required ACR (optional): urn:openkipu:aal2:passkey`,
     mcp: `// MCP OAuth 2.1 Discovery (RFC 8414 + RFC 9728 + RFC 7591 DCR)
 {
   "authorization_server_metadata": "${origin}/.well-known/oauth-authorization-server",
@@ -272,7 +275,7 @@ Required ACR (optional): urn:openhack:aal2:passkey`,
               setError(null);
             }}
           >
-            OAuth Apps (Sign in with OpenHack)
+            OAuth Apps (Sign in with OpenKipu)
           </button>
         </div>
 
@@ -280,9 +283,26 @@ Required ACR (optional): urn:openhack:aal2:passkey`,
 
         {modalTab === "mcp" ? (
           <>
-            <div className="post-meta-line" style={{ marginBottom: 12 }}>
+            <div className="post-meta-line" style={{ marginBottom: 12, flexWrap: "wrap" }}>
               <a href="/llms.txt" target="_blank" rel="noreferrer" className="meta-link md-link">
                 /llms.txt
+              </a>
+              <span className="meta-sep">·</span>
+              <a href="/llms-full.txt" target="_blank" rel="noreferrer" className="meta-link md-link">
+                /llms-full.txt
+              </a>
+              <span className="meta-sep">·</span>
+              <a href="/openapi.json" target="_blank" rel="noreferrer" className="meta-link md-link">
+                openapi.json
+              </a>
+              <span className="meta-sep">·</span>
+              <a
+                href="/.well-known/agent-card.json"
+                target="_blank"
+                rel="noreferrer"
+                className="meta-link md-link"
+              >
+                agent-card.json
               </a>
               <span className="meta-sep">·</span>
               <a

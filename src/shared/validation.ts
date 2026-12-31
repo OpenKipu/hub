@@ -318,6 +318,47 @@ export const devLoginSchema = z.object({
   display_name: z.string().trim().min(2).max(60).optional(),
 });
 
+export const registerSchema = z.object({
+  handle: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(
+      /^[a-z0-9][a-z0-9_-]{1,23}$/,
+      "Handle must be 2-24 chars: lowercase letters, digits, - or _",
+    ),
+  display_name: z.string().trim().min(2).max(60).optional(),
+  password: z
+    .string()
+    .min(10, "Password must be at least 10 characters")
+    .max(128, "Password must be at most 128 characters"),
+});
+
+export const passwordLoginSchema = z.object({
+  handle: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(
+      /^[a-z0-9][a-z0-9_-]{1,23}$/,
+      "Handle must be 2-24 chars: lowercase letters, digits, - or _",
+    ),
+  password: z.string().min(1, "Password is required").max(128),
+});
+
+export const updateProfileSchema = z.object({
+  display_name: z.string().trim().min(2, "Display name must be at least 2 characters").max(60),
+  bio: z.string().trim().max(400, "Bio must be at most 400 characters").default(""),
+});
+
+export const changePasswordSchema = z.object({
+  current_password: z.string().max(128).optional(),
+  new_password: z
+    .string()
+    .min(10, "New password must be at least 10 characters")
+    .max(128, "New password must be at most 128 characters"),
+});
+
 export const updateProposalStatusSchema = z.object({
   status: proposalStatusSchema,
   github_issue_url: optionalHttpUrl,
