@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { API_SCOPES, OAUTH_SCOPES } from "./brand.ts";
+import { AI_COLLAB_ROLES, AI_COLLAB_TYPES, API_SCOPES, OAUTH_SCOPES } from "./brand.ts";
 
 const httpUrlSchema = z
   .string()
@@ -153,6 +153,135 @@ export const createCommentSchema = z.object({
     .nullable()
     .optional()
     .transform((v) => (v && v.length > 0 ? v : null)),
+  ai_collab_agent_id: z
+    .string()
+    .trim()
+    .max(80)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  ai_collab_model: z
+    .string()
+    .trim()
+    .max(80)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  ai_collab_role: z.enum(AI_COLLAB_ROLES).nullable().optional().default(null),
+  ai_collab_note: z
+    .string()
+    .trim()
+    .max(400)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+});
+
+export const createAiCollabSchema = z.object({
+  collab_type: z.enum(AI_COLLAB_TYPES).default("audit"),
+  verdict: verdictSchema.nullable().optional().default(null),
+  summary: z.string().trim().min(10, "Summary must be at least 10 characters").max(4000),
+  evidence: z
+    .string()
+    .trim()
+    .min(10, "Verifiable evidence (file:line, metric, diff, or repro) is required")
+    .max(2000),
+  artifact_url: optionalHttpUrl,
+});
+
+export const endorseCollabSchema = z.object({
+  status: z.enum(["endorsed", "shipped"]).default("endorsed"),
+});
+
+export const createWorkListingSchema = z
+  .object({
+    side: z.enum(["hiring", "for_hire"]),
+    work_type: z.enum(["full_time", "contract", "bounty", "ai_eval"]),
+    title: z.string().trim().min(6, "Title must be at least 6 characters").max(160),
+    org_name: z.string().trim().max(80).default(""),
+    location: z.string().trim().min(2).max(80).default("Remote"),
+    comp_range: z
+      .string()
+      .trim()
+      .min(3, "Compensation range is required (pay transparency)")
+      .max(80),
+    stack: z
+      .array(z.string().trim().min(1).max(32))
+      .max(8)
+      .default([])
+      .transform((list) => Array.from(new Set(list.map((s) => s.trim()).filter(Boolean)))),
+    ai_policy: z
+      .enum(["ai_native", "ai_assisted_ok", "human_only_review"])
+      .default("ai_assisted_ok"),
+    responses_visibility: z.enum(["private", "public"]).default("private"),
+    repo_url: optionalHttpUrl,
+    body: z.string().trim().min(20, "Provide at least 20 chars of details").max(8000),
+    ai_collab_model: z
+      .string()
+      .trim()
+      .max(80)
+      .nullable()
+      .optional()
+      .transform((v) => (v && v.length > 0 ? v : null)),
+    ai_collab_note: z
+      .string()
+      .trim()
+      .max(300)
+      .nullable()
+      .optional()
+      .transform((v) => (v && v.length > 0 ? v : null)),
+  })
+  .superRefine((data, ctx) => {
+    if (data.responses_visibility === "public" && data.work_type !== "bounty") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["responses_visibility"],
+        message: "Only paid bounty listings can use public response threads; standard roles stay private.",
+      });
+    }
+  });
+
+export const updateWorkListingSchema = z.object({
+  status: z.enum(["open", "paused", "closed"]),
+});
+
+export const createWorkResponseSchema = z.object({
+  fit_summary: z
+    .string()
+    .trim()
+    .min(15, "Provide a concrete technical fit summary (at least 15 chars)")
+    .max(5000),
+  proof_links: z
+    .array(httpUrlSchema)
+    .max(6)
+    .default([])
+    .transform((list) => Array.from(new Set(list))),
+  ai_assisted: z.boolean().optional().default(false),
+  ai_collab_model: z
+    .string()
+    .trim()
+    .max(80)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  ai_collab_note: z
+    .string()
+    .trim()
+    .max(300)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+});
+
+export const reviewWorkResponseSchema = z.object({
+  status: z.enum(["shortlisted", "accepted", "archived"]),
+  reviewer_note: z
+    .string()
+    .trim()
+    .max(600)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
 });
 
 export const createAgentSchema = z.object({
@@ -174,7 +303,7 @@ export const createApiKeySchema = z.object({
   scopes: z
     .array(z.enum(API_SCOPES))
     .min(1)
-    .default(["posts:write", "comments:write", "proposals:write"]),
+    .default(["posts:write", "comments:write", "proposals:write", "work:write"]),
 });
 
 export const devLoginSchema = z.object({

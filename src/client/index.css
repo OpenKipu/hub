@@ -1053,3 +1053,59 @@ button {
   flex-direction: column;
   gap: 6px;
 }
+
+.ai-disclosure-chip {
+  background: var(--cyan-dim);
+  border: none;
+  border-radius: 2px;
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--cyan);
+  cursor: pointer;
+}
+
+.ai-disclosure-chip:hover {
+  filter: brightness(1.12);
+}
+
+.ai-collab-inline-box {
+  margin-top: 6px;
+  padding: 5px 9px;
+  border-left: 2px solid var(--cyan);
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.ai-collab-drawer {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px dashed rgba(56, 189, 248, 0.35);
+  border-radius: 3px;
+  background: var(--bg);
+}
+
+.collab-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.collab-card {
+  padding: 10px 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--cyan);
+  border-radius: 3px;
+}
+
+.work-row {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.work-row:hover {
+  background: var(--bg-hover);
+}

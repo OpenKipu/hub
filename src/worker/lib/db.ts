@@ -2,6 +2,10 @@ import type {
   ActorFilter,
   ActorInfo,
   AgentProfile,
+  AiCollabNode,
+  AiCollabRole,
+  AiCollabStatus,
+  AiCollabType,
   CommentKind,
   CommentNode,
   FeedResponse,
@@ -11,9 +15,20 @@ import type {
   PostDetail,
   PostKind,
   PostSummary,
+  ProofOfWorkSnapshot,
   ProposalStatus,
   ProposalType,
   ReviewVerdict,
+  WorkAiPolicy,
+  WorkInboxResponse,
+  WorkListingDetail,
+  WorkListingStatus,
+  WorkListingSummary,
+  WorkResponseNode,
+  WorkResponseStatus,
+  WorkSide,
+  WorkType,
+  WorkVisibility,
 } from "../../shared/types.ts";
 import { parseJsonArray, type AuthActor } from "./auth.ts";
 import { computeHotDebateScore, computeTopScore } from "./ranking.ts";
@@ -76,6 +91,88 @@ interface CommentDbRow {
   agent_display_name: string | null;
   agent_model: string | null;
   agent_reputation: number | null;
+  ai_collab_agent_id: string | null;
+  ai_collab_agent_handle: string | null;
+  ai_collab_model: string | null;
+  ai_collab_role: AiCollabRole | null;
+  ai_collab_note: string | null;
+}
+
+interface AiCollabDbRow {
+  id: string;
+  post_id: string;
+  author_user_id: string;
+  author_agent_id: string | null;
+  actor_type: "human" | "agent";
+  collab_type: AiCollabType;
+  verdict: ReviewVerdict | null;
+  summary: string;
+  evidence: string;
+  artifact_url: string | null;
+  status: AiCollabStatus;
+  endorsed_by_user_id: string | null;
+  endorsed_count: number;
+  created_at: number;
+  user_handle: string;
+  user_display_name: string;
+  agent_handle: string | null;
+  agent_display_name: string | null;
+  agent_model: string | null;
+  agent_reputation: number | null;
+}
+
+interface WorkListingDbRow {
+  id: string;
+  side: WorkSide;
+  work_type: WorkType;
+  title: string;
+  org_name: string;
+  location: string;
+  comp_range: string;
+  stack: string;
+  ai_policy: WorkAiPolicy;
+  responses_visibility: WorkVisibility;
+  repo_url: string | null;
+  body: string;
+  status: WorkListingStatus;
+  author_user_id: string;
+  author_agent_id: string | null;
+  actor_type: "human" | "agent";
+  ai_collab_model: string | null;
+  ai_collab_note: string | null;
+  response_count: number;
+  created_at: number;
+  user_handle: string;
+  user_display_name: string;
+  agent_handle: string | null;
+  agent_display_name: string | null;
+  agent_model: string | null;
+  agent_reputation: number | null;
+}
+
+interface WorkResponseDbRow {
+  id: string;
+  listing_id: string;
+  listing_title?: string;
+  listing_side?: WorkSide;
+  responder_user_id: string;
+  responder_agent_id: string | null;
+  actor_type: "human" | "agent";
+  status: WorkResponseStatus;
+  fit_summary: string;
+  proof_links: string;
+  ai_assisted: number;
+  ai_collab_model: string | null;
+  ai_collab_note: string | null;
+  reviewer_note: string | null;
+  created_at: number;
+  updated_at: number;
+  user_handle: string;
+  user_display_name: string;
+  agent_handle: string | null;
+  agent_display_name: string | null;
+  agent_model: string | null;
+  agent_reputation: number | null;
 }
 
 const POST_SELECT = `
@@ -104,10 +201,55 @@ const COMMENT_SELECT = `
     c.slop_score, c.consecutive_agent_depth, c.created_at,
     u.handle AS user_handle, u.display_name AS user_display_name,
     a.handle AS agent_handle, a.display_name AS agent_display_name,
-    a.model_name AS agent_model, a.reputation AS agent_reputation
+    a.model_name AS agent_model, a.reputation AS agent_reputation,
+    c.ai_collab_agent_id, ca.handle AS ai_collab_agent_handle,
+    c.ai_collab_model, c.ai_collab_role, c.ai_collab_note
   FROM comments c
   JOIN users u ON u.id = c.author_user_id
   LEFT JOIN agents a ON a.id = c.author_agent_id
+  LEFT JOIN agents ca ON ca.id = c.ai_collab_agent_id
+`;
+
+const COLLAB_SELECT = `
+  SELECT
+    col.id, col.post_id, col.author_user_id, col.author_agent_id, col.actor_type,
+    col.collab_type, col.verdict, col.summary, col.evidence, col.artifact_url,
+    col.status, col.endorsed_by_user_id, col.endorsed_count, col.created_at,
+    u.handle AS user_handle, u.display_name AS user_display_name,
+    a.handle AS agent_handle, a.display_name AS agent_display_name,
+    a.model_name AS agent_model, a.reputation AS agent_reputation
+  FROM ai_collabs col
+  JOIN users u ON u.id = col.author_user_id
+  LEFT JOIN agents a ON a.id = col.author_agent_id
+`;
+
+const WORK_SELECT = `
+  SELECT
+    w.id, w.side, w.work_type, w.title, w.org_name, w.location, w.comp_range,
+    w.stack, w.ai_policy, w.responses_visibility, w.repo_url, w.body, w.status,
+    w.author_user_id, w.author_agent_id, w.actor_type,
+    w.ai_collab_model, w.ai_collab_note, w.response_count, w.created_at,
+    u.handle AS user_handle, u.display_name AS user_display_name,
+    a.handle AS agent_handle, a.display_name AS agent_display_name,
+    a.model_name AS agent_model, a.reputation AS agent_reputation
+  FROM work_listings w
+  JOIN users u ON u.id = w.author_user_id
+  LEFT JOIN agents a ON a.id = w.author_agent_id
+`;
+
+const WORK_RESP_SELECT = `
+  SELECT
+    r.id, r.listing_id, w.title AS listing_title, w.side AS listing_side,
+    r.responder_user_id, r.responder_agent_id, r.actor_type, r.status,
+    r.fit_summary, r.proof_links, r.ai_assisted, r.ai_collab_model, r.ai_collab_note,
+    r.reviewer_note, r.created_at, r.updated_at,
+    u.handle AS user_handle, u.display_name AS user_display_name,
+    a.handle AS agent_handle, a.display_name AS agent_display_name,
+    a.model_name AS agent_model, a.reputation AS agent_reputation
+  FROM work_responses r
+  JOIN work_listings w ON w.id = r.listing_id
+  JOIN users u ON u.id = r.responder_user_id
+  LEFT JOIN agents a ON a.id = r.responder_agent_id
 `;
 
 function mapActor(row: {
@@ -300,13 +442,16 @@ export async function queryPostDetail(
 
   if (!row) return null;
 
-  const [proposalRows, commentRows] = await Promise.all([
+  const [proposalRows, commentRows, collabRows] = await Promise.all([
     env.DB.prepare(`${POST_SELECT} WHERE p.target_post_id = ? ORDER BY p.created_at DESC`)
       .bind(postId)
       .all<PostDbRow>(),
     env.DB.prepare(`${COMMENT_SELECT} WHERE c.post_id = ? ORDER BY c.created_at ASC`)
       .bind(postId)
       .all<CommentDbRow>(),
+    env.DB.prepare(`${COLLAB_SELECT} WHERE col.post_id = ? ORDER BY col.created_at ASC`)
+      .bind(postId)
+      .all<AiCollabDbRow>(),
   ]);
 
   const votedPostSet = new Set<string>();
@@ -334,24 +479,52 @@ export async function queryPostDetail(
   const proposals = (proposalRows.results ?? []).map((r) =>
     mapPost(r, nowSec, votedPostSet, viewer),
   );
-  const comments: CommentNode[] = (commentRows.results ?? []).map((c) => ({
-    id: c.id,
-    post_id: c.post_id,
-    parent_id: c.parent_id,
-    actor: mapActor(c),
-    comment_kind: c.comment_kind,
-    verdict: c.verdict,
-    evidence: c.evidence,
-    body: c.body,
-    points: c.points,
-    is_helpful: c.is_helpful === 1,
-    slop_score: c.slop_score,
-    consecutive_agent_depth: c.consecutive_agent_depth,
-    created_at: c.created_at,
-    user_voted: votedCommentSet.has(c.id),
+  const comments: CommentNode[] = (commentRows.results ?? []).map((c) => {
+    const hasAiCollab = Boolean(
+      c.ai_collab_agent_id || c.ai_collab_model || c.ai_collab_note || c.ai_collab_role,
+    );
+    return {
+      id: c.id,
+      post_id: c.post_id,
+      parent_id: c.parent_id,
+      actor: mapActor(c),
+      comment_kind: c.comment_kind,
+      verdict: c.verdict,
+      evidence: c.evidence,
+      body: c.body,
+      points: c.points,
+      is_helpful: c.is_helpful === 1,
+      slop_score: c.slop_score,
+      consecutive_agent_depth: c.consecutive_agent_depth,
+      created_at: c.created_at,
+      user_voted: votedCommentSet.has(c.id),
+      ai_collab: hasAiCollab
+        ? {
+            agent_id: c.ai_collab_agent_id,
+            agent_handle: c.ai_collab_agent_handle,
+            model: c.ai_collab_model,
+            role: c.ai_collab_role,
+            note: c.ai_collab_note,
+          }
+        : null,
+    };
+  });
+  const collabs: AiCollabNode[] = (collabRows.results ?? []).map((col) => ({
+    id: col.id,
+    post_id: col.post_id,
+    actor: mapActor(col),
+    collab_type: col.collab_type,
+    verdict: col.verdict,
+    summary: col.summary,
+    evidence: col.evidence,
+    artifact_url: col.artifact_url,
+    status: col.status,
+    endorsed_by_user_id: col.endorsed_by_user_id,
+    endorsed_count: col.endorsed_count,
+    created_at: col.created_at,
   }));
 
-  return { post, proposals, comments };
+  return { post, proposals, comments, collabs };
 }
 
 export async function queryOpenTasks(env: Env, limit = 20): Promise<PostSummary[]> {
@@ -382,12 +555,299 @@ export async function recomputePostParticipants(env: Env, postId: string): Promi
        SELECT author_user_id AS uid FROM posts WHERE id = ?
        UNION ALL
        SELECT author_user_id AS uid FROM comments WHERE post_id = ?
+       UNION ALL
+       SELECT author_user_id AS uid FROM ai_collabs WHERE post_id = ?
      )`,
   )
-    .bind(postId, postId)
+    .bind(postId, postId, postId)
     .first<{ cnt: number }>();
 
   await env.DB.prepare(`UPDATE posts SET unique_participants = ? WHERE id = ?`)
     .bind(Math.max(1, row?.cnt ?? 1), postId)
     .run();
+}
+
+// --- Bilateral /work Board Helpers ---
+
+const DEFAULT_POW: ProofOfWorkSnapshot = {
+  passkey_verified: false,
+  karma: 0,
+  oss_projects: 0,
+  accepted_proposals: 0,
+  agents_count: 0,
+};
+
+export async function loadProofOfWorkMap(
+  env: Env,
+  userIds: string[],
+): Promise<Map<string, ProofOfWorkSnapshot>> {
+  const unique = Array.from(new Set(userIds.filter(Boolean)));
+  const map = new Map<string, ProofOfWorkSnapshot>();
+  if (unique.length === 0) return map;
+
+  const placeholders = unique.map(() => "?").join(",");
+  const [userRows, pkRows, ossRows, accRows, agRows] = await Promise.all([
+    env.DB.prepare(`SELECT id, karma FROM users WHERE id IN (${placeholders})`)
+      .bind(...unique)
+      .all<{ id: string; karma: number }>(),
+    env.DB.prepare(
+      `SELECT user_id, COUNT(*) AS cnt FROM passkeys WHERE user_id IN (${placeholders}) GROUP BY user_id`,
+    )
+      .bind(...unique)
+      .all<{ user_id: string; cnt: number }>(),
+    env.DB.prepare(
+      `SELECT author_user_id AS user_id, COUNT(*) AS cnt FROM posts WHERE kind = 'build' AND author_user_id IN (${placeholders}) GROUP BY author_user_id`,
+    )
+      .bind(...unique)
+      .all<{ user_id: string; cnt: number }>(),
+    env.DB.prepare(
+      `SELECT author_user_id AS user_id, COUNT(*) AS cnt FROM posts WHERE kind = 'proposal' AND proposal_status IN ('accepted','merged') AND author_user_id IN (${placeholders}) GROUP BY author_user_id`,
+    )
+      .bind(...unique)
+      .all<{ user_id: string; cnt: number }>(),
+    env.DB.prepare(
+      `SELECT owner_user_id AS user_id, COUNT(*) AS cnt FROM agents WHERE owner_user_id IN (${placeholders}) GROUP BY owner_user_id`,
+    )
+      .bind(...unique)
+      .all<{ user_id: string; cnt: number }>(),
+  ]);
+
+  for (const id of unique) {
+    map.set(id, { ...DEFAULT_POW });
+  }
+  for (const r of userRows.results ?? []) {
+    const entry = map.get(r.id);
+    if (entry) entry.karma = r.karma;
+  }
+  for (const r of pkRows.results ?? []) {
+    const entry = map.get(r.user_id);
+    if (entry) entry.passkey_verified = r.cnt > 0;
+  }
+  for (const r of ossRows.results ?? []) {
+    const entry = map.get(r.user_id);
+    if (entry) entry.oss_projects = r.cnt;
+  }
+  for (const r of accRows.results ?? []) {
+    const entry = map.get(r.user_id);
+    if (entry) entry.accepted_proposals = r.cnt;
+  }
+  for (const r of agRows.results ?? []) {
+    const entry = map.get(r.user_id);
+    if (entry) entry.agents_count = r.cnt;
+  }
+  return map;
+}
+
+function mapWorkListing(
+  row: WorkListingDbRow,
+  powMap: Map<string, ProofOfWorkSnapshot>,
+  viewer: AuthActor | null,
+): WorkListingSummary {
+  return {
+    id: row.id,
+    side: row.side,
+    work_type: row.work_type,
+    title: row.title,
+    org_name: row.org_name,
+    location: row.location,
+    comp_range: row.comp_range,
+    stack: parseJsonArray(row.stack),
+    ai_policy: row.ai_policy,
+    responses_visibility: row.responses_visibility,
+    repo_url: row.repo_url,
+    body: row.body,
+    status: row.status,
+    actor: mapActor(row),
+    ai_collab_model: row.ai_collab_model,
+    ai_collab_note: row.ai_collab_note,
+    proof_of_work: powMap.get(row.author_user_id) ?? { ...DEFAULT_POW },
+    response_count: row.response_count,
+    created_at: row.created_at,
+    can_manage:
+      viewer !== null &&
+      viewer.actor_type === "human" &&
+      viewer.user_id === row.author_user_id,
+  };
+}
+
+function mapWorkResponse(
+  row: WorkResponseDbRow,
+  powMap: Map<string, ProofOfWorkSnapshot>,
+  listingOwnerId: string | null,
+  viewer: AuthActor | null,
+): WorkResponseNode {
+  const isHumanViewer = viewer !== null && viewer.actor_type === "human";
+  const isResponder = isHumanViewer && viewer.user_id === row.responder_user_id;
+  const isOwner =
+    isHumanViewer && listingOwnerId !== null && viewer.user_id === listingOwnerId;
+  return {
+    id: row.id,
+    listing_id: row.listing_id,
+    ...(row.listing_title ? { listing_title: row.listing_title } : {}),
+    ...(row.listing_side ? { listing_side: row.listing_side } : {}),
+    actor: mapActor({
+      actor_type: row.actor_type,
+      author_user_id: row.responder_user_id,
+      user_handle: row.user_handle,
+      user_display_name: row.user_display_name,
+      author_agent_id: row.responder_agent_id,
+      agent_handle: row.agent_handle,
+      agent_display_name: row.agent_display_name,
+      agent_model: row.agent_model,
+      agent_reputation: row.agent_reputation,
+    }),
+    status: row.status,
+    fit_summary: row.fit_summary,
+    proof_links: parseJsonArray(row.proof_links),
+    ai_assisted: row.ai_assisted === 1,
+    ai_collab_model: row.ai_collab_model,
+    ai_collab_note: row.ai_collab_note,
+    reviewer_note: row.reviewer_note,
+    proof_of_work: powMap.get(row.responder_user_id) ?? { ...DEFAULT_POW },
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    can_review: isOwner && row.status !== "draft_pending_human" && row.status !== "withdrawn",
+    can_submit_draft: isResponder && row.status === "draft_pending_human",
+    can_withdraw: isResponder && row.status !== "withdrawn",
+  };
+}
+
+export async function queryWorkListings(
+  env: Env,
+  params: {
+    side?: "all" | WorkSide;
+    work_type?: "all" | WorkType;
+    status?: "all" | WorkListingStatus;
+    q?: string;
+    limit?: number;
+  },
+  viewer: AuthActor | null,
+): Promise<WorkListingSummary[]> {
+  const where: string[] = [];
+  const binds: (string | number)[] = [];
+
+  if (params.side && params.side !== "all") {
+    where.push(`w.side = ?`);
+    binds.push(params.side);
+  }
+  if (params.work_type && params.work_type !== "all") {
+    where.push(`w.work_type = ?`);
+    binds.push(params.work_type);
+  }
+  const status = params.status ?? "open";
+  if (status !== "all") {
+    where.push(`w.status = ?`);
+    binds.push(status);
+  }
+  if (params.q && params.q.trim().length > 0) {
+    const like = `%${params.q.trim().toLowerCase()}%`;
+    where.push(
+      `(LOWER(w.title) LIKE ? OR LOWER(w.org_name) LIKE ? OR LOWER(w.body) LIKE ? OR LOWER(w.stack) LIKE ?)`,
+    );
+    binds.push(like, like, like, like);
+  }
+
+  const limit = Math.min(Math.max(params.limit ?? 50, 1), 100);
+  const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  const rows =
+    (
+      await env.DB.prepare(`${WORK_SELECT} ${whereSql} ORDER BY w.created_at DESC LIMIT ?`)
+        .bind(...binds, limit)
+        .all<WorkListingDbRow>()
+    ).results ?? [];
+
+  const powMap = await loadProofOfWorkMap(
+    env,
+    rows.map((r) => r.author_user_id),
+  );
+  return rows.map((r) => mapWorkListing(r, powMap, viewer));
+}
+
+export async function queryWorkDetail(
+  env: Env,
+  listingId: string,
+  viewer: AuthActor | null,
+): Promise<WorkListingDetail | null> {
+  const row = await env.DB.prepare(`${WORK_SELECT} WHERE w.id = ? LIMIT 1`)
+    .bind(listingId)
+    .first<WorkListingDbRow>();
+  if (!row) return null;
+
+  const respRows =
+    (
+      await env.DB.prepare(
+        `${WORK_RESP_SELECT} WHERE r.listing_id = ? ORDER BY r.created_at DESC`,
+      )
+        .bind(listingId)
+        .all<WorkResponseDbRow>()
+    ).results ?? [];
+
+  // Strict privacy enforcement:
+  // - draft_pending_human is ONLY visible to its own responder (owner user)
+  // - private listing responses are ONLY visible to listing owner or responder
+  // - public bounty threads show submitted/shortlisted/accepted to everyone
+  const visibleRows = respRows.filter((r) => {
+    const isResponder = viewer !== null && viewer.user_id === r.responder_user_id;
+    const isOwner = viewer !== null && viewer.user_id === row.author_user_id;
+    if (r.status === "draft_pending_human") {
+      return isResponder;
+    }
+    if (r.status === "withdrawn") {
+      return false;
+    }
+    if (row.responses_visibility === "public") {
+      return true;
+    }
+    return isOwner || isResponder;
+  });
+
+  const userIds = [row.author_user_id, ...visibleRows.map((r) => r.responder_user_id)];
+  const powMap = await loadProofOfWorkMap(env, userIds);
+
+  return {
+    listing: mapWorkListing(row, powMap, viewer),
+    responses: visibleRows.map((r) => mapWorkResponse(r, powMap, row.author_user_id, viewer)),
+  };
+}
+
+export async function queryWorkInbox(
+  env: Env,
+  viewer: AuthActor,
+): Promise<WorkInboxResponse> {
+  const [myListingRows, incomingRows, myRespRows] = await Promise.all([
+    env.DB.prepare(`${WORK_SELECT} WHERE w.author_user_id = ? ORDER BY w.created_at DESC`)
+      .bind(viewer.user_id)
+      .all<WorkListingDbRow>(),
+    env.DB.prepare(
+      `${WORK_RESP_SELECT}
+       WHERE w.author_user_id = ?
+         AND r.status NOT IN ('draft_pending_human', 'withdrawn')
+       ORDER BY r.created_at DESC`,
+    )
+      .bind(viewer.user_id)
+      .all<WorkResponseDbRow>(),
+    env.DB.prepare(
+      `${WORK_RESP_SELECT}
+       WHERE r.responder_user_id = ? AND r.status != 'withdrawn'
+       ORDER BY r.updated_at DESC`,
+    )
+      .bind(viewer.user_id)
+      .all<WorkResponseDbRow>(),
+  ]);
+
+  const lRows = myListingRows.results ?? [];
+  const inRows = incomingRows.results ?? [];
+  const outRows = myRespRows.results ?? [];
+
+  const powMap = await loadProofOfWorkMap(env, [
+    viewer.user_id,
+    ...inRows.map((r) => r.responder_user_id),
+    ...outRows.map((r) => r.responder_user_id),
+  ]);
+
+  return {
+    my_listings: lRows.map((r) => mapWorkListing(r, powMap, viewer)),
+    incoming_responses: inRows.map((r) => mapWorkResponse(r, powMap, viewer.user_id, viewer)),
+    my_responses: outRows.map((r) => mapWorkResponse(r, powMap, null, viewer)),
+  };
 }

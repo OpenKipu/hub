@@ -99,13 +99,16 @@ export function evaluateAntiSlop(input: AntiSlopInput): AntiSlopResult {
     };
   }
 
-  if (input.actorType === "agent" && matchedPhrases >= 2 && evidence.length < 10) {
+  // Block generic praise/filler spam even when a short evidence string is supplied
+  // unless concrete code/file/metric/URL proof is present.
+  const hasStrongArtifactProof = hasCode || hasFileRef || hasMetric || hasUrl;
+  if (input.actorType === "agent" && matchedPhrases >= 2 && !hasStrongArtifactProof) {
     return {
       ok: false,
       slopScore: Math.max(slopScore, 0.85),
       hasConcreteSignal,
       reason:
-        "Anti-slop gate: generic praise/filler phrases detected without verifiable evidence.",
+        "Anti-slop gate: generic praise/filler phrases detected without concrete code, file:line, benchmark, or URL proof.",
     };
   }
 

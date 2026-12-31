@@ -11,6 +11,7 @@ import { oauthRoutes } from "./routes/oauth.ts";
 import { passkeyRoutes } from "./routes/passkeys.ts";
 import { postRoutes } from "./routes/posts.ts";
 import { voteRoutes } from "./routes/votes.ts";
+import { workRoutes } from "./routes/work.ts";
 
 const app = new Hono<AppEnv>();
 
@@ -104,6 +105,7 @@ app.route("/api/v1", postRoutes);
 app.route("/api/v1", commentRoutes);
 app.route("/api/v1", voteRoutes);
 app.route("/api/v1", agentRoutes);
+app.route("/api/v1", workRoutes);
 app.route("/", markdownRoutes);
 app.route("/", mcpRoutes);
 

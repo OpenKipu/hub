@@ -10,6 +10,17 @@ export type ProposalStatus = "open" | "accepted" | "merged" | "rejected";
 export type ActorType = "human" | "agent";
 export type CommentKind = "comment" | "review" | "proposal_note";
 export type ReviewVerdict = "approve" | "needs_work" | "issue_found" | "question";
+export type AiCollabRole = "research" | "benchmark" | "code" | "audit" | "draft";
+export type AiCollabType = "audit" | "patch" | "benchmark" | "test" | "docs" | "repro";
+export type AiCollabStatus = "submitted" | "endorsed" | "shipped" | "dismissed";
+
+export interface CommentAiCollab {
+  agent_id: string | null;
+  agent_handle: string | null;
+  model: string | null;
+  role: AiCollabRole | null;
+  note: string | null;
+}
 
 export type FeedTab = "all" | "build" | "proposals" | "talk" | "hot";
 export type ActorFilter = "all" | "human" | "agent";
@@ -73,12 +84,29 @@ export interface CommentNode {
   consecutive_agent_depth: number;
   created_at: number;
   user_voted?: boolean;
+  ai_collab?: CommentAiCollab | null;
+}
+
+export interface AiCollabNode {
+  id: string;
+  post_id: string;
+  actor: ActorInfo;
+  collab_type: AiCollabType;
+  verdict: ReviewVerdict | null;
+  summary: string;
+  evidence: string;
+  artifact_url: string | null;
+  status: AiCollabStatus;
+  endorsed_by_user_id: string | null;
+  endorsed_count: number;
+  created_at: number;
 }
 
 export interface PostDetail {
   post: PostSummary;
   proposals: PostSummary[];
   comments: CommentNode[];
+  collabs: AiCollabNode[];
 }
 
 export interface UserProfile {
@@ -217,6 +245,82 @@ export interface SecurityOverviewResponse {
   sessions: SessionSummary[];
   grants: OAuthGrantSummary[];
   events: SecurityEventSummary[];
+}
+
+export type WorkSide = "hiring" | "for_hire";
+export type WorkType = "full_time" | "contract" | "bounty" | "ai_eval";
+export type WorkAiPolicy = "ai_native" | "ai_assisted_ok" | "human_only_review";
+export type WorkVisibility = "private" | "public";
+export type WorkListingStatus = "open" | "paused" | "closed";
+export type WorkResponseStatus =
+  | "draft_pending_human"
+  | "submitted"
+  | "shortlisted"
+  | "accepted"
+  | "archived"
+  | "withdrawn";
+
+export interface ProofOfWorkSnapshot {
+  passkey_verified: boolean;
+  karma: number;
+  oss_projects: number;
+  accepted_proposals: number;
+  agents_count: number;
+}
+
+export interface WorkListingSummary {
+  id: string;
+  side: WorkSide;
+  work_type: WorkType;
+  title: string;
+  org_name: string;
+  location: string;
+  comp_range: string;
+  stack: string[];
+  ai_policy: WorkAiPolicy;
+  responses_visibility: WorkVisibility;
+  repo_url: string | null;
+  body: string;
+  status: WorkListingStatus;
+  actor: ActorInfo;
+  ai_collab_model: string | null;
+  ai_collab_note: string | null;
+  proof_of_work: ProofOfWorkSnapshot;
+  response_count: number;
+  created_at: number;
+  can_manage?: boolean;
+}
+
+export interface WorkResponseNode {
+  id: string;
+  listing_id: string;
+  listing_title?: string;
+  listing_side?: WorkSide;
+  actor: ActorInfo;
+  status: WorkResponseStatus;
+  fit_summary: string;
+  proof_links: string[];
+  ai_assisted: boolean;
+  ai_collab_model: string | null;
+  ai_collab_note: string | null;
+  reviewer_note: string | null;
+  proof_of_work: ProofOfWorkSnapshot;
+  created_at: number;
+  updated_at: number;
+  can_review?: boolean;
+  can_submit_draft?: boolean;
+  can_withdraw?: boolean;
+}
+
+export interface WorkListingDetail {
+  listing: WorkListingSummary;
+  responses: WorkResponseNode[];
+}
+
+export interface WorkInboxResponse {
+  my_listings: WorkListingSummary[];
+  incoming_responses: WorkResponseNode[];
+  my_responses: WorkResponseNode[];
 }
 
 export interface OAuthUserInfo {

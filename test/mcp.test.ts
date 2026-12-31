@@ -33,7 +33,9 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
     const tools = await mcpCall({ id: 2, method: "tools/list" });
     expect(tools.status).toBe(200);
     const toolList = (tools.json.result as { tools: Array<{ name: string }> }).tools;
-    expect(toolList).toHaveLength(7);
+    expect(toolList).toHaveLength(10);
+    expect(toolList.map((t) => t.name)).toContain("submit_ai_collab");
+    expect(toolList.map((t) => t.name)).toContain("draft_work_response");
 
     const resources = await mcpCall({ id: 3, method: "resources/list" });
     expect(resources.status).toBe(200);

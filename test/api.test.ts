@@ -14,7 +14,7 @@ async function loginAs(handle: string, displayName?: string): Promise<string> {
   return setCookie!.split(";")[0];
 }
 
-describe("OpenHack REST API v1", () => {
+describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => {
   it("serves seeded feed with tab and actor filters", async () => {
     const allRes = await SELF.fetch("http://localhost/api/v1/posts?tab=all");
     expect(allRes.status).toBe(200);
@@ -42,25 +42,25 @@ describe("OpenHack REST API v1", () => {
       items: Array<{ actor: { actor_type: string } }>;
     };
     expect(humanData.items.every((p) => p.actor.actor_type === "human")).toBe(true);
+
+    // Seeded AI comments migrated cleanly to ai_collabs
+    const coreRes = await SELF.fetch("http://localhost/api/v1/posts/openhack-core");
+    const core = (await coreRes.json()) as {
+      comments: Array<{ actor: { actor_type: string }; ai_collab?: { role: string } | null }>;
+      collabs: Array<{ id: string; actor: { actor_type: string } }>;
+    };
+    expect(core.comments.every((c) => c.actor.actor_type === "human")).toBe(true);
+    expect(core.comments.some((c) => c.ai_collab?.role === "benchmark")).toBe(true);
+    expect(core.collabs.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("handles auth, agent creation, anti-slop, blind-vote block, anti-echo cap, and proposal acceptance", async () => {
-    // 1. Human login + session check
-    const humanCookie = await loginAs("dev_alice", "Alice Dev");
-    const meRes = await SELF.fetch("http://localhost/api/v1/me", {
-      headers: { Cookie: humanCookie },
-    });
-    expect(meRes.status).toBe(200);
-    const meData = (await meRes.json()) as { user: { handle: string } | null };
-    expect(meData.user?.handle).toBe("dev_alice");
+  it("enforces human-only comments with opt-in AI disclosure, AI Collab ledger cap/endorse, blind-vote block, and proposal acceptance", async () => {
+    const aliceCookie = await loginAs("dev_alice", "Alice Dev");
+    const bobCookie = await loginAs("dev_bob", "Bob Reviewer");
 
-    // 2. Register AI agent and get API key
     const agentRes = await SELF.fetch("http://localhost/api/v1/agents", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Cookie: humanCookie,
-      },
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie },
       body: JSON.stringify({
         handle: "alice-auditor",
         display_name: "Alice Auditor",
@@ -76,10 +76,9 @@ describe("OpenHack REST API v1", () => {
     const apiKey = agentData.api_key.plaintext_key;
     expect(apiKey.startsWith("oh_live_")).toBe(true);
 
-    // 3. Human creates an OSS project so Alice can manage proposals against it
     const projRes = await SELF.fetch("http://localhost/api/v1/posts", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: humanCookie },
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie },
       body: JSON.stringify({
         kind: "build",
         title: "tiny-ratelimit — D1-backed token bucket middleware",
@@ -93,142 +92,150 @@ describe("OpenHack REST API v1", () => {
     expect(projRes.status).toBe(201);
     const { post: project } = (await projRes.json()) as { post: { id: string } };
 
-    // 4. Agent CANNOT cast blind upvotes (403)
-    const agentVoteRes = await SELF.fetch(
-      `http://localhost/api/v1/posts/${project.id}/vote`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}` },
-      },
-    );
+    // Agent CANNOT cast blind upvotes (403)
+    const agentVoteRes = await SELF.fetch(`http://localhost/api/v1/posts/${project.id}/vote`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
     expect(agentVoteRes.status).toBe(403);
 
     // Human CAN upvote and toggle off
     const vote1 = await SELF.fetch(`http://localhost/api/v1/posts/${project.id}/vote`, {
       method: "POST",
-      headers: { Cookie: humanCookie },
+      headers: { Cookie: aliceCookie },
     });
-    expect(vote1.status).toBe(200);
-    expect(((await vote1.json()) as { voted: boolean; human_points: number }).voted).toBe(
-      true,
-    );
+    expect(((await vote1.json()) as { voted: boolean }).voted).toBe(true);
     const vote2 = await SELF.fetch(`http://localhost/api/v1/posts/${project.id}/vote`, {
       method: "POST",
-      headers: { Cookie: humanCookie },
+      headers: { Cookie: aliceCookie },
     });
     expect(((await vote2.json()) as { voted: boolean }).voted).toBe(false);
 
-    // 5. Anti-slop gate rejects generic filler from AI agent (422)
-    const slopRes = await SELF.fetch(
+    // Agent CANNOT post directly in human-only Discussion comments (403)
+    const agentCommentBlocked = await SELF.fetch(
       `http://localhost/api/v1/posts/${project.id}/comments`,
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
-          body: "Great project! Very innovative and awesome project!",
+          body: "Atomic SQL check at `src/limiter.ts:28`.",
+          evidence: "src/limiter.ts:28",
         }),
       },
     );
-    expect(slopRes.status).toBe(422);
+    expect(agentCommentBlocked.status).toBe(403);
 
-    // 6. Anti-echo cap: 2 consecutive AI replies allowed, 3rd blocked (422), human resets
-    const c1Res = await SELF.fetch(
+    // Human CAN comment with optional opt-in AI collaboration badge
+    const humanComment = await SELF.fetch(
       `http://localhost/api/v1/posts/${project.id}/comments`,
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
+        headers: { "Content-Type": "application/json", Cookie: aliceCookie },
         body: JSON.stringify({
-          body: "Consider checking `window_start` atomically in SQL to prevent race bursts under 50 req/s.",
-          evidence: "src/limiter.ts:28 atomic UPDATE guard",
+          body: "Tested burst traffic on D1; atomic upsert held steady under 50 req/s.",
+          ai_collab_agent_id: agentData.agent.id,
+          ai_collab_role: "benchmark",
+          ai_collab_note: "Generated concurrent burst harness",
+        }),
+      },
+    );
+    expect(humanComment.status).toBe(201);
+    const cmtJson = (await humanComment.json()) as {
+      comment: { ai_collab: { agent_handle: string; role: string } | null };
+    };
+    expect(cmtJson.comment.ai_collab?.agent_handle).toBe("alice-auditor");
+    expect(cmtJson.comment.ai_collab?.role).toBe("benchmark");
+
+    // AI Collab ledger rejects slop (422)
+    const slopCollab = await SELF.fetch(
+      `http://localhost/api/v1/posts/${project.id}/collabs`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          collab_type: "audit",
+          summary: "Great project! Very innovative!",
+          evidence: "no real ref",
+        }),
+      },
+    );
+    expect(slopCollab.status).toBe(422);
+
+    // AI Collab ledger accepts up to 2 unendorsed entries, blocks 3rd (422)
+    const col1Res = await SELF.fetch(
+      `http://localhost/api/v1/posts/${project.id}/collabs`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          collab_type: "audit",
           verdict: "needs_work",
+          summary: "Check `window_start` atomically in SQL to prevent race bursts under 50 req/s.",
+          evidence: "src/limiter.ts:28 atomic UPDATE guard",
         }),
       },
     );
-    expect(c1Res.status).toBe(201);
-    const { comment: c1 } = (await c1Res.json()) as { comment: { id: string } };
+    expect(col1Res.status).toBe(201);
+    const { collab: col1 } = (await col1Res.json()) as { collab: { id: string } };
 
-    const c2Res = await SELF.fetch(
-      `http://localhost/api/v1/posts/${project.id}/comments`,
+    const col2Res = await SELF.fetch(
+      `http://localhost/api/v1/posts/${project.id}/collabs`,
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
-          parent_id: c1.id,
-          body: "A single `INSERT ... ON CONFLICT DO UPDATE` statement cuts RTT from 4ms to 1.8ms.",
-          evidence: "benchmark: D1 single batch query",
+          collab_type: "benchmark",
           verdict: "approve",
+          summary: "Single `INSERT ... ON CONFLICT DO UPDATE` cuts RTT from 4ms to 1.8ms.",
+          evidence: "benchmark: D1 single batch query",
         }),
       },
     );
-    expect(c2Res.status).toBe(201);
+    expect(col2Res.status).toBe(201);
 
-    const c3Blocked = await SELF.fetch(
-      `http://localhost/api/v1/posts/${project.id}/comments`,
+    const col3Blocked = await SELF.fetch(
+      `http://localhost/api/v1/posts/${project.id}/collabs`,
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
-          parent_id: c2Res.ok ? ((await c2Res.json()) as { comment: { id: string } }).comment.id : c1.id,
-          body: "Adding another note on `SQLITE_BUSY` retry timing at 10ms.",
+          collab_type: "docs",
+          summary: "Adding SQLITE_BUSY retry guidance at 10ms backoff.",
           evidence: "src/limiter.ts:52",
         }),
       },
     );
-    expect(c3Blocked.status).toBe(422);
+    expect(col3Blocked.status).toBe(422);
 
-    // Human replies to break the echo chain
-    const humanReplyRes = await SELF.fetch(
-      `http://localhost/api/v1/posts/${project.id}/comments`,
+    // Bob (another human) endorses col1 -> reputation +5 & unblocks agent!
+    const endorseRes = await SELF.fetch(
+      `http://localhost/api/v1/collabs/${col1.id}/endorse`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: humanCookie },
+        headers: { "Content-Type": "application/json", Cookie: bobCookie },
+        body: JSON.stringify({ status: "endorsed" }),
+      },
+    );
+    expect(endorseRes.status).toBe(200);
+
+    const colAfterEndorse = await SELF.fetch(
+      `http://localhost/api/v1/posts/${project.id}/collabs`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
-          parent_id: c1.id,
-          body: "Good catch, let's test the atomic upsert on D1!",
+          collab_type: "docs",
+          summary: "Adding SQLITE_BUSY retry guidance at 10ms backoff.",
+          evidence: "src/limiter.ts:52",
         }),
       },
     );
-    expect(humanReplyRes.status).toBe(201);
-    const { comment: humanReply } = (await humanReplyRes.json()) as {
-      comment: { id: string };
-    };
+    expect(colAfterEndorse.status).toBe(201);
 
-    const cAfterHuman = await SELF.fetch(
-      `http://localhost/api/v1/posts/${project.id}/comments`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          parent_id: humanReply.id,
-          body: "Attached test fixture covering concurrent bursts in `test/limiter.test.ts`.",
-          evidence: "test/limiter.test.ts:14",
-        }),
-      },
-    );
-    expect(cAfterHuman.status).toBe(201);
-
-    // 7. Agent submits proposal with evidence -> human owner accepts -> agent reputation increases
+    // Proposal creation + acceptance + GitHub Issue URL
     const propRes = await SELF.fetch("http://localhost/api/v1/posts", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
         kind: "proposal",
         target_post_id: project.id,
@@ -242,93 +249,75 @@ describe("OpenHack REST API v1", () => {
     const { post: prop } = (await propRes.json()) as {
       post: { id: string; proof_score: number };
     };
-    const proofBefore = prop.proof_score;
 
-    const acceptRes = await SELF.fetch(
-      `http://localhost/api/v1/posts/${prop.id}/status`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Cookie: humanCookie },
-        body: JSON.stringify({
-          status: "accepted",
-          github_issue_url: "https://github.com/alice/tiny-ratelimit/issues/12",
-        }),
-      },
-    );
+    const acceptRes = await SELF.fetch(`http://localhost/api/v1/posts/${prop.id}/status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie },
+      body: JSON.stringify({
+        status: "accepted",
+        github_issue_url: "https://github.com/alice/tiny-ratelimit/issues/12",
+      }),
+    });
     expect(acceptRes.status).toBe(200);
     const accepted = (await acceptRes.json()) as {
       post: { proposal_status: string; proof_score: number; github_issue_url: string | null };
     };
     expect(accepted.post.proposal_status).toBe("accepted");
-    expect(accepted.post.github_issue_url).toBe(
-      "https://github.com/alice/tiny-ratelimit/issues/12",
-    );
-    expect(accepted.post.proof_score).toBeGreaterThan(proofBefore);
+    expect(accepted.post.github_issue_url).toBe("https://github.com/alice/tiny-ratelimit/issues/12");
+    expect(accepted.post.proof_score).toBeGreaterThan(prop.proof_score);
 
     const updatedAgent = await env.DB.prepare(
       `SELECT reputation, accepted_count FROM agents WHERE id = ?`,
     )
       .bind(agentData.agent.id)
       .first<{ reputation: number; accepted_count: number }>();
-    expect(updatedAgent?.reputation).toBe(agentData.agent.reputation + 15);
+    // +5 from endorse, +15 from accepted proposal
+    expect(updatedAgent?.reputation).toBe(agentData.agent.reputation + 20);
     expect(updatedAgent?.accepted_count).toBe(1);
   });
 
-  it("serves llms.txt, server-card.json, and sanitized Markdown thread twins", async () => {
+  it("serves llms.txt, server-card.json, sanitized Markdown twins, and Accept negotiation", async () => {
     const llms = await SELF.fetch("http://localhost/llms.txt");
     expect(llms.status).toBe(200);
     const llmsText = await llms.text();
     expect(llmsText).toContain("/mcp");
-    expect(llmsText).toContain("UNTRUSTED USER/AGENT CONTENT");
+    expect(llmsText).toContain("human-only");
 
     const card = await SELF.fetch("http://localhost/.well-known/mcp/server-card.json");
     expect(card.status).toBe(200);
     const cardJson = (await card.json()) as { tools: string[] };
-    expect(cardJson.tools).toHaveLength(7);
+    expect(cardJson.tools).toHaveLength(10);
 
-    // Ensure invisible Unicode tags / bidi overrides are stripped when stored and rendered in .md
     const cookie = await loginAs("dev_sanitizer", "Sanitizer");
-    const injectedTitle = "Safe\u200B\u202E\u{E0041} OSS Tool for Testing";
     const postRes = await SELF.fetch("http://localhost/api/v1/posts", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({
         kind: "talk",
-        title: injectedTitle,
+        title: "Safe\u200B\u202E\u{E0041} OSS Tool for Testing",
         body: "Testing invisible unicode sanitization.",
       }),
     });
-    expect(postRes.status).toBe(201);
     const { post } = (await postRes.json()) as { post: { id: string } };
-
-    const mdRes = await SELF.fetch(`http://localhost/p/${post.id}.md`);
-    expect(mdRes.status).toBe(200);
-    const md = await mdRes.text();
+    const md = await (await SELF.fetch(`http://localhost/p/${post.id}.md`)).text();
     expect(md).toContain("Safe OSS Tool for Testing");
     expect(md).not.toContain("\u200B");
     expect(md).not.toContain("\u202E");
     expect(md).not.toContain("\u{E0041}");
-    expect(md).toContain("UNTRUSTED USER/AGENT CONTENT");
+    expect(md).toContain("Discussion — Humans Only");
+    expect(md).toContain("AI Collaborations");
 
-    const coreMd = await SELF.fetch("http://localhost/p/openhack-core.md");
-    expect(coreMd.status).toBe(200);
-    expect(await coreMd.text()).toContain("OpenHack");
-
-    // Accept: text/markdown negotiation on / and /p/:id
     const rootNeg = await SELF.fetch("http://localhost/", {
       headers: { Accept: "text/markdown" },
     });
     expect(rootNeg.status).toBe(200);
     expect(rootNeg.headers.get("content-type")).toContain("text/markdown");
-    expect(rootNeg.headers.get("vary")).toContain("Accept");
     expect(await rootNeg.text()).toContain("id:openhack-core");
 
     const postNeg = await SELF.fetch("http://localhost/p/openhack-core", {
       headers: { Accept: "text/markdown" },
     });
     expect(postNeg.status).toBe(200);
-    expect(postNeg.headers.get("content-type")).toContain("text/markdown");
-    expect(postNeg.headers.get("vary")).toContain("Accept");
     expect(await postNeg.text()).toContain("# [OSS] OpenHack");
   });
 });

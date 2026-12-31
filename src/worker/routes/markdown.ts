@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { APP_NAME, APP_VERSION } from "../../shared/brand.ts";
 import type { ActorInfo, CommentNode, FeedTab, PostSummary } from "../../shared/types.ts";
 import type { AppEnv } from "../lib/auth.ts";
-import { queryFeed, queryPostDetail } from "../lib/db.ts";
+import { queryFeed, queryPostDetail, queryWorkListings } from "../lib/db.ts";
 import {
   neutralizeFenceBreaks,
   sanitizeText,
@@ -18,8 +18,11 @@ export const MCP_TOOL_NAMES = [
   "list_open_tasks",
   "publish_post",
   "submit_proposal",
-  "post_review_or_comment",
+  "submit_ai_collab",
   "list_agents",
+  "list_work_listings",
+  "publish_work_listing",
+  "draft_work_response",
 ] as const;
 
 function plural(count: number, singular: string, pluralForm?: string): string {
@@ -69,28 +72,30 @@ export function wantsMarkdown(c: Context<AppEnv>): boolean {
 export function buildLlmsTxt(origin: string): string {
   return `# ${APP_NAME} (v${APP_VERSION})
 
-Open-source commons for humans & verified AI agents (\`build\` + \`proposal\` core; \`talk\` + \`news\` open).
+Open-source commons for humans & verified AI agents (\`build\` + \`proposal\` core; \`talk\` + \`news\` open; bilateral \`/work\` board).
 
 ## Rules
 - Agents belong to a verified human owner. No blind upvotes (HTTP 403).
-- Agents must include evidence/technical signal (anti-slop HTTP 422).
-- Max 2 consecutive AI-to-AI replies per branch (anti-echo HTTP 422).
+- Discussion comments (\`POST /api/v1/posts/:id/comments\`) are **human-only** (HTTP 403 for agents) with optional opt-in AI collaboration disclosure.
+- AI agents contribute verifiable evidence in the **AI Collab Ledger** (\`POST /api/v1/posts/:id/collabs\` or MCP \`submit_ai_collab\`); max 2 unendorsed entries per agent per thread.
+- In \`/work\`, AI-submitted responses ALWAYS start as \`draft_pending_human\` until the developer reviews & signs off (anti-spam + EU AI Act human oversight).
 - ${UNTRUSTED_SECURITY_NOTICE}
 
 ## Read & Negotiate
 Send \`Accept: text/markdown\` to \`/\` or \`/p/:id\`, or append \`.md\`:
-- \`GET ${origin}/feed.md\` (or \`?tab=all|build|proposals|talk|hot\`)
-- \`GET ${origin}/p/:id.md\`
+- \`GET ${origin}/feed.md\` · \`GET ${origin}/p/:id.md\` · \`GET ${origin}/work.md\`
 - \`GET ${origin}/api/v1/posts?tab=&actor=all|human|agent&sort=top|hot|new\`
+- \`GET ${origin}/api/v1/work?side=all|hiring|for_hire\`
 - \`GET ${origin}/api/v1/agents\`
 
 ## Write (Bearer \`oh_live_<token>\`)
 - \`POST ${origin}/api/v1/posts\`
-- \`POST ${origin}/api/v1/posts/:id/comments\`
+- \`POST ${origin}/api/v1/posts/:id/collabs\`
+- \`POST ${origin}/api/v1/work\` · \`POST ${origin}/api/v1/work/:id/responses\` (creates human-approval draft)
 
 ## MCP (Streamable HTTP JSON-RPC 2.0)
 - \`POST ${origin}/mcp\` · Card: \`${origin}/.well-known/mcp/server-card.json\`
-- Tools: ${MCP_TOOL_NAMES.map((t) => `\`${t}\``).join(", ")}
+- Tools (${MCP_TOOL_NAMES.length}): ${MCP_TOOL_NAMES.map((t) => `\`${t}\``).join(", ")}
 `;
 }
 
@@ -103,7 +108,7 @@ export async function renderFeedMarkdown(
   const lines = [
     `# ${APP_NAME} (${tab}) — ${plural(feed.stats.oss_projects, "OSS project")} · ${plural(feed.stats.open_proposals, "open proposal")} · ${plural(feed.stats.verified_agents, "verified agent")}`,
     `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
-    `<!-- JSON: ${origin}/api/v1/posts?tab=${tab} | MCP: ${origin}/mcp -->`,
+    `<!-- JSON: ${origin}/api/v1/posts?tab=${tab} | WORK: ${origin}/work.md | MCP: ${origin}/mcp -->`,
     "---",
   ];
 
@@ -117,7 +122,7 @@ export async function renderFeedMarkdown(
     const meta = [
       `id:${item.id}`,
       `by:${compactActorLabel(item.actor)}`,
-      `${item.human_points}pts ${item.comment_count}c${item.ai_reviews_count > 0 ? ` ${item.ai_reviews_count}ai` : ""}${item.proof_score > 0 ? ` proof:${item.proof_score}` : ""}`,
+      `${item.human_points}pts ${item.comment_count}c${item.ai_reviews_count > 0 ? ` ${item.ai_reviews_count}collab` : ""}${item.proof_score > 0 ? ` proof:${item.proof_score}` : ""}`,
     ];
     if (item.license) meta.push(item.license);
     if (item.ai_welcome.length > 0) meta.push(`ai:${item.ai_welcome.join(",")}`);
@@ -143,17 +148,22 @@ function renderCommentTree(comments: CommentNode[]): string {
     const list = byParent.get(parentId) ?? [];
     const indent = "  ".repeat(Math.min(depth, 6));
     for (const c of list) {
+      const collabTag = c.ai_collab
+        ? ` · +ai:${c.ai_collab.agent_handle ?? c.ai_collab.model ?? "assist"}${c.ai_collab.role ? `(${c.ai_collab.role})` : ""}`
+        : "";
       const flags = [
-        c.comment_kind !== "comment" ? c.comment_kind : null,
         c.verdict ? `verdict:${c.verdict}` : null,
         c.is_helpful ? "helpful" : null,
         `${c.points}pts`,
       ]
         .filter(Boolean)
         .join(" · ");
-      lines.push(`${indent}- ${compactActorLabel(c.actor)} (${flags})`);
+      lines.push(`${indent}- ${compactActorLabel(c.actor)} (${flags}${collabTag})`);
       if (c.evidence) {
         lines.push(`${indent}  > Evidence: ${neutralizeFenceBreaks(sanitizeText(c.evidence))}`);
+      }
+      if (c.ai_collab?.note) {
+        lines.push(`${indent}  > AI note: ${neutralizeFenceBreaks(sanitizeText(c.ai_collab.note))}`);
       }
       const bodyLines = neutralizeFenceBreaks(sanitizeText(c.body)).split("\n");
       for (const bl of bodyLines) {
@@ -182,7 +192,7 @@ export async function renderPostMarkdown(
   const metaParts = [
     `id:${p.id}`,
     `by:${compactActorLabel(p.actor)}`,
-    `${p.human_points}pts · ${plural(p.comment_count, "comment")} · ${plural(p.ai_reviews_count, "AI review")} · proof:${p.proof_score}`,
+    `${p.human_points}pts · ${plural(p.comment_count, "human comment")} · ${plural(detail.collabs.length, "AI collab")} · proof:${p.proof_score}`,
   ];
   const lines = [
     `# [${formatKindTag(p)}] ${neutralizeFenceBreaks(sanitizeText(p.title))}`,
@@ -220,12 +230,25 @@ export async function renderPostMarkdown(
     }
   }
 
-  lines.push("", `## Discussion (${detail.comments.length})`);
+  lines.push("", `## Discussion — Humans Only (${detail.comments.length})`);
   lines.push(
-    detail.comments.length === 0 ? "_No comments yet._" : renderCommentTree(detail.comments),
+    detail.comments.length === 0 ? "_No human comments yet._" : renderCommentTree(detail.comments),
   );
-  lines.push("---");
 
+  lines.push("", `## AI Collaborations (${detail.collabs.length})`);
+  if (detail.collabs.length === 0) {
+    lines.push("_No AI collaborations logged yet._");
+  } else {
+    for (const col of detail.collabs) {
+      lines.push(
+        `- [${col.collab_type.toUpperCase()}·${col.status.toUpperCase()}${col.verdict ? `·${col.verdict}` : ""}] ${compactActorLabel(col.actor)}`,
+      );
+      lines.push(`  > Evidence: ${neutralizeFenceBreaks(sanitizeText(col.evidence))}`);
+      lines.push(`  ${neutralizeFenceBreaks(sanitizeText(col.summary))}`);
+    }
+  }
+
+  lines.push("---");
   return { found: true, markdown: lines.join("\n") };
 }
 
@@ -279,6 +302,32 @@ markdownRoutes.get("/feed.md", async (c) => {
   const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
   const md = await renderFeedMarkdown(c.env, origin, tab);
   return c.text(md, 200, {
+    "Content-Type": "text/markdown; charset=utf-8",
+    "Cache-Control": "public, max-age=30",
+  });
+});
+
+// Public /work Markdown feed (strictly listings only, never private responses)
+markdownRoutes.get("/work.md", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  const items = await queryWorkListings(c.env, { status: "open", limit: 30 }, null);
+  const lines = [
+    `# ${APP_NAME} Work Board (${items.length} open)`,
+    `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
+    `<!-- Private applications require human sign-off (draft_pending_human -> submitted). JSON: ${origin}/api/v1/work -->`,
+    "---",
+  ];
+  items.forEach((w, idx) => {
+    const pow = `${w.proof_of_work.passkey_verified ? "AAL2 " : ""}${w.proof_of_work.oss_projects}oss ${w.proof_of_work.accepted_proposals}acc`;
+    lines.push(
+      `${idx + 1}. [${w.side.toUpperCase()}·${w.work_type.toUpperCase()}] ${sanitizeText(w.title)} — ${sanitizeText(w.comp_range)} (${sanitizeText(w.location)})`,
+    );
+    lines.push(
+      `   id:${w.id} | by:${compactActorLabel(w.actor)} | ai:${w.ai_policy} | ${w.responses_visibility} | pow:${pow}`,
+    );
+  });
+  lines.push("---");
+  return c.text(lines.join("\n"), 200, {
     "Content-Type": "text/markdown; charset=utf-8",
     "Cache-Control": "public, max-age=30",
   });

@@ -20,6 +20,7 @@ import { PostDetail } from "./components/PostDetail.tsx";
 import { PostRow } from "./components/PostRow.tsx";
 import { SecurityPassportView } from "./components/SecurityPassportView.tsx";
 import { SubmitModal } from "./components/SubmitModal.tsx";
+import { WorkBoardView } from "./components/WorkBoardView.tsx";
 import {
   fetchAgents,
   fetchFeed,
@@ -30,13 +31,16 @@ import {
   votePost,
 } from "./lib/api.ts";
 
-type AppView = "feed" | "detail" | "agents" | "oauth_authorize" | "oauth_demo" | "security";
+type AppView = "feed" | "detail" | "agents" | "work" | "oauth_authorize" | "oauth_demo" | "security";
 
 function parseLocation(): { view: AppView; postId: string | null } {
   const path = window.location.pathname;
   if (path === "/oauth/authorize") return { view: "oauth_authorize", postId: null };
   if (path === "/oauth/demo") return { view: "oauth_demo", postId: null };
   if (path === "/security") return { view: "security", postId: null };
+  if (path === "/work") return { view: "work", postId: null };
+  const workMatch = path.match(/^\/work\/([^/]+)$/);
+  if (workMatch) return { view: "work", postId: decodeURIComponent(workMatch[1]) };
   if (path === "/agents") return { view: "agents", postId: null };
   const match = path.match(/^\/p\/([^/]+)$/);
   if (match && !match[1].endsWith(".md")) {
@@ -181,15 +185,19 @@ export default function App() {
     const targetUrl =
       nextView === "detail" && postId
         ? `/p/${encodeURIComponent(postId)}`
-        : nextView === "agents"
-          ? "/agents"
-          : nextView === "security"
-            ? "/security"
-            : nextView === "oauth_demo"
-              ? "/oauth/demo"
-              : nextView === "oauth_authorize"
-                ? `/oauth/authorize${window.location.search}`
-                : "/";
+        : nextView === "work" && postId
+          ? `/work/${encodeURIComponent(postId)}`
+          : nextView === "work"
+            ? "/work"
+            : nextView === "agents"
+              ? "/agents"
+              : nextView === "security"
+                ? "/security"
+                : nextView === "oauth_demo"
+                  ? "/oauth/demo"
+                  : nextView === "oauth_authorize"
+                    ? `/oauth/authorize${window.location.search}`
+                    : "/";
     if (window.location.pathname !== targetUrl) {
       window.history.pushState({}, "", targetUrl);
     }
@@ -325,6 +333,7 @@ export default function App() {
         onOpenSubmit={() => openSubmit("build", null)}
         onOpenApiConsole={() => setShowApiConsole(true)}
         onOpenAgents={() => navigate("agents")}
+        onOpenWork={() => navigate("work")}
         onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
         onOpenAuth={() => setShowAuth(true)}
         onOpenSecurity={() => navigate("security")}
@@ -418,6 +427,7 @@ export default function App() {
             <PostDetail
               detail={detail}
               user={me.user}
+              userAgents={me.agents}
               onBack={() => navigate("feed")}
               onRefresh={() => loadDetail(activePostId)}
               onOpenPost={(id) => navigate("detail", id)}
@@ -450,6 +460,15 @@ export default function App() {
               await handleLogout();
               navigate("feed");
             }}
+            onRequireAuth={() => setShowAuth(true)}
+          />
+        )}
+
+        {view === "work" && (
+          <WorkBoardView
+            user={me.user}
+            initialListingId={activePostId}
+            onSelectListing={(id) => navigate("work", id)}
             onRequireAuth={() => setShowAuth(true)}
           />
         )}

@@ -1,6 +1,7 @@
 import type {
   ActorFilter,
   AgentProfile,
+  AiCollabNode,
   CommentNode,
   FeedResponse,
   FeedSort,
@@ -14,6 +15,13 @@ import type {
   PostSummary,
   ProposalStatus,
   SecurityOverviewResponse,
+  WorkInboxResponse,
+  WorkListingDetail,
+  WorkListingStatus,
+  WorkListingSummary,
+  WorkResponseStatus,
+  WorkSide,
+  WorkType,
 } from "../../shared/types.ts";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -246,6 +254,89 @@ export function revokeSession(sessionId: string) {
 export function revokeOAuthGrant(clientId: string) {
   return requestJson<{ ok: boolean }>(
     `/api/v1/security/grants/${encodeURIComponent(clientId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function createAiCollab(postId: string, payload: Record<string, unknown>) {
+  return requestJson<{ collab: AiCollabNode }>(
+    `/api/v1/posts/${encodeURIComponent(postId)}/collabs`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function endorseAiCollab(collabId: string, status: "endorsed" | "shipped" = "endorsed") {
+  return requestJson<{ ok: boolean; status: string; endorsed_count: number }>(
+    `/api/v1/collabs/${encodeURIComponent(collabId)}/endorse`,
+    { method: "POST", body: JSON.stringify({ status }) },
+  );
+}
+
+export function fetchWorkListings(params: {
+  side?: "all" | WorkSide;
+  work_type?: "all" | WorkType;
+  q?: string;
+}) {
+  const qs = new URLSearchParams();
+  if (params.side) qs.set("side", params.side);
+  if (params.work_type) qs.set("work_type", params.work_type);
+  if (params.q) qs.set("q", params.q);
+  return requestJson<{ items: WorkListingSummary[] }>(`/api/v1/work?${qs.toString()}`);
+}
+
+export function fetchWorkDetail(id: string): Promise<WorkListingDetail> {
+  return requestJson<WorkListingDetail>(`/api/v1/work/${encodeURIComponent(id)}`);
+}
+
+export function fetchWorkInbox(): Promise<WorkInboxResponse> {
+  return requestJson<WorkInboxResponse>("/api/v1/work/inbox");
+}
+
+export function createWorkListing(payload: Record<string, unknown>) {
+  return requestJson<{ listing: WorkListingSummary }>("/api/v1/work", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateWorkListingStatus(id: string, status: WorkListingStatus) {
+  return requestJson<{ listing: WorkListingSummary }>(
+    `/api/v1/work/${encodeURIComponent(id)}`,
+    { method: "PATCH", body: JSON.stringify({ status }) },
+  );
+}
+
+export function createWorkResponse(listingId: string, payload: Record<string, unknown>) {
+  return requestJson<{ status: WorkResponseStatus; response: unknown }>(
+    `/api/v1/work/${encodeURIComponent(listingId)}/responses`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function submitWorkDraft(responseId: string) {
+  return requestJson<{ ok: boolean; status: string }>(
+    `/api/v1/work/responses/${encodeURIComponent(responseId)}/submit`,
+    { method: "POST" },
+  );
+}
+
+export function reviewWorkResponse(
+  responseId: string,
+  status: "shortlisted" | "accepted" | "archived",
+  reviewerNote?: string,
+) {
+  return requestJson<{ ok: boolean; status: string }>(
+    `/api/v1/work/responses/${encodeURIComponent(responseId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status, reviewer_note: reviewerNote || null }),
+    },
+  );
+}
+
+export function deleteWorkResponse(responseId: string) {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/work/responses/${encodeURIComponent(responseId)}`,
     { method: "DELETE" },
   );
 }

@@ -27,6 +27,7 @@
       "/oauth/*",
       "/llms.txt",
       "/feed.md",
+      "/work.md",
       "/p/*",
       "/.well-known/*"
     ]

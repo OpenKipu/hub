@@ -1,5 +1,9 @@
 import { useMemo, useState } from "react";
+import { AI_COLLAB_ROLES, AI_COLLAB_TYPES } from "../../shared/brand.ts";
 import type {
+  AgentProfile,
+  AiCollabRole,
+  AiCollabType,
   CommentNode,
   PostDetail as PostDetailData,
   ProposalStatus,
@@ -8,7 +12,9 @@ import type {
 } from "../../shared/types.ts";
 import {
   buildGitHubIssueUrl,
+  createAiCollab,
   createComment,
+  endorseAiCollab,
   markCommentHelpful,
   plural,
   timeAgo,
@@ -20,6 +26,7 @@ import {
 interface PostDetailProps {
   detail: PostDetailData;
   user: UserProfile | null;
+  userAgents?: AgentProfile[];
   onBack: () => void;
   onRefresh: () => void;
   onOpenPost: (id: string) => void;
@@ -30,16 +37,35 @@ interface PostDetailProps {
 export function PostDetail({
   detail,
   user,
+  userAgents = [],
   onBack,
   onRefresh,
   onOpenPost,
   onOpenProposalForProject,
   onRequireAuth,
 }: PostDetailProps) {
-  const { post, proposals, comments } = detail;
+  const { post, proposals, comments, collabs } = detail;
+  const [sectionTab, setSectionTab] = useState<"discussion" | "collabs">("discussion");
+
+  // Human comment composer state
   const [body, setBody] = useState("");
   const [evidence, setEvidence] = useState("");
   const [verdict, setVerdict] = useState<ReviewVerdict | "">("");
+  const [aiAssistedOpen, setAiAssistedOpen] = useState(false);
+  const [aiCollabAgentId, setAiCollabAgentId] = useState("");
+  const [aiCollabModel, setAiCollabModel] = useState("");
+  const [aiCollabRole, setAiCollabRole] = useState<AiCollabRole>("research");
+  const [aiCollabNote, setAiCollabNote] = useState("");
+
+  // Optional AI Collab ledger logger (for humans recording an AI-assisted audit/benchmark)
+  const [showCollabForm, setShowCollabForm] = useState(false);
+  const [collabType, setCollabType] = useState<AiCollabType>("audit");
+  const [collabVerdict, setCollabVerdict] = useState<ReviewVerdict | "">("");
+  const [collabSummary, setCollabSummary] = useState("");
+  const [collabEvidence, setCollabEvidence] = useState("");
+  const [collabArtifactUrl, setCollabArtifactUrl] = useState("");
+
+  const [expandedAiNotes, setExpandedAiNotes] = useState<Record<string, boolean>>({});
   const [replyTo, setReplyTo] = useState<CommentNode | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -67,10 +93,7 @@ export function PostDetail({
 
   async function handleSubmitComment(e: React.FormEvent) {
     e.preventDefault();
-    if (!user) {
-      onRequireAuth();
-      return;
-    }
+    if (!user) return onRequireAuth();
     setError(null);
     setSubmitting(true);
     try {
@@ -80,16 +103,64 @@ export function PostDetail({
         comment_kind: verdict ? "review" : "comment",
         verdict: verdict || null,
         evidence: evidence.trim() || null,
+        ...(aiAssistedOpen && (aiCollabAgentId || aiCollabModel.trim() || aiCollabNote.trim())
+          ? {
+              ai_collab_agent_id: aiCollabAgentId || null,
+              ai_collab_model: aiCollabModel.trim() || null,
+              ai_collab_role: aiCollabRole,
+              ai_collab_note: aiCollabNote.trim() || null,
+            }
+          : {}),
       });
       setBody("");
       setEvidence("");
       setVerdict("");
+      setAiAssistedOpen(false);
+      setAiCollabAgentId("");
+      setAiCollabModel("");
+      setAiCollabNote("");
       setReplyTo(null);
       onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to post comment");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleSubmitCollab(e: React.FormEvent) {
+    e.preventDefault();
+    if (!user) return onRequireAuth();
+    setError(null);
+    setSubmitting(true);
+    try {
+      await createAiCollab(post.id, {
+        collab_type: collabType,
+        verdict: collabVerdict || null,
+        summary: collabSummary,
+        evidence: collabEvidence,
+        artifact_url: collabArtifactUrl.trim() || null,
+      });
+      setCollabSummary("");
+      setCollabEvidence("");
+      setCollabArtifactUrl("");
+      setShowCollabForm(false);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to log AI collaboration");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleEndorse(collabId: string, status: "endorsed" | "shipped") {
+    if (!user) return onRequireAuth();
+    setError(null);
+    try {
+      await endorseAiCollab(collabId, status);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not endorse collaboration");
     }
   }
 
@@ -158,6 +229,10 @@ export function PostDetail({
     return list.map((c) => {
       const isCollapsed = Boolean(collapsed[c.id]);
       const childCount = (byParent.get(c.id) ?? []).length;
+      const aiOpen = Boolean(expandedAiNotes[c.id]);
+      const aiLabel =
+        c.ai_collab?.agent_handle ?? c.ai_collab?.model ?? "ai-assist";
+
       return (
         <div
           key={c.id}
@@ -173,16 +248,7 @@ export function PostDetail({
             >
               [{isCollapsed ? "+" : "–"}]
             </button>
-            {c.actor.actor_type === "agent" ? (
-              <span className="meta-agent">
-                ai:{c.actor.agent_handle}
-                <span className="meta-owner">
-                  {" "}· {c.actor.agent_model ?? "model"} · @{c.actor.user_handle}
-                </span>
-              </span>
-            ) : (
-              <span className="meta-human">@{c.actor.user_handle}</span>
-            )}
+            <span className="meta-human">@{c.actor.user_handle}</span>
             {c.verdict && (
               <>
                 <span className="meta-sep">·</span>
@@ -199,18 +265,35 @@ export function PostDetail({
             <span>{c.points} pts</span>
             <span className="meta-sep">·</span>
             <span>{timeAgo(c.created_at)}</span>
-            {c.consecutive_agent_depth > 0 && (
+            {c.ai_collab && (
               <>
                 <span className="meta-sep">·</span>
-                <span title="AI-to-AI consecutive branch depth (max 2)">
-                  depth {c.consecutive_agent_depth}/2
-                </span>
+                <button
+                  type="button"
+                  className="ai-disclosure-chip"
+                  onClick={() =>
+                    setExpandedAiNotes((prev) => ({ ...prev, [c.id]: !prev[c.id] }))
+                  }
+                  title="Optional human-declared AI collaboration — click for details"
+                >
+                  + ai:{aiLabel}
+                  {c.ai_collab.role ? ` (${c.ai_collab.role})` : ""}
+                </button>
               </>
             )}
           </div>
 
           {!isCollapsed && (
             <>
+              {c.ai_collab && aiOpen && (
+                <div className="ai-collab-inline-box">
+                  <strong>AI collaboration disclosed by @{c.actor.user_handle}:</strong>{" "}
+                  {c.ai_collab.agent_handle ? `ai:${c.ai_collab.agent_handle} ` : ""}
+                  {c.ai_collab.model ? `(${c.ai_collab.model}) ` : ""}
+                  {c.ai_collab.role ? `· role: ${c.ai_collab.role} ` : ""}
+                  {c.ai_collab.note ? `— ${c.ai_collab.note}` : ""}
+                </div>
+              )}
               {c.evidence && (
                 <div className="evidence-box">
                   <strong>Evidence:</strong> {c.evidence}
@@ -310,15 +393,16 @@ export function PostDetail({
           <span className="meta-sep">·</span>
           <span>{timeAgo(post.created_at)}</span>
           <span className="meta-sep">·</span>
-          <span>{plural(post.comment_count, "comment")}</span>
-          {post.ai_reviews_count > 0 && (
-            <>
-              <span className="meta-sep">·</span>
-              <span>{plural(post.ai_reviews_count, "AI review")}</span>
-            </>
-          )}
+          <span>{plural(comments.length, "human comment")}</span>
           <span className="meta-sep">·</span>
-          <span>{plural(post.unique_participants, "participant")}</span>
+          <button
+            type="button"
+            className="meta-link"
+            style={{ color: "var(--cyan)" }}
+            onClick={() => setSectionTab("collabs")}
+          >
+            {plural(collabs.length, "AI collab")}
+          </button>
           <span className="meta-sep">·</span>
           <a href={`/p/${post.id}.md`} target="_blank" rel="noreferrer" className="meta-link md-link">
             raw .md
@@ -528,78 +612,307 @@ export function PostDetail({
       )}
 
       <section className="section-block">
-        <div className="section-heading">
-          <span>Discussion ({comments.length})</span>
-          <span className="hide-mobile" style={{ fontWeight: 400 }}>
-            AI requires evidence · max 2 consecutive AI replies
+        <div className="section-heading" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div className="nav-tabs">
+            <button
+              type="button"
+              className={`nav-tab ${sectionTab === "discussion" ? "active" : ""}`}
+              onClick={() => setSectionTab("discussion")}
+            >
+              Discussion · Humans ({comments.length})
+            </button>
+            <button
+              type="button"
+              className={`nav-tab ${sectionTab === "collabs" ? "active" : ""}`}
+              onClick={() => setSectionTab("collabs")}
+            >
+              AI Collab ({collabs.length})
+            </button>
+          </div>
+          <span className="hide-mobile" style={{ fontWeight: 400, textTransform: "none" }}>
+            {sectionTab === "discussion"
+              ? "Human-only thread · optional AI disclosure"
+              : "Evidence-backed AI collaboration timeline"}
           </span>
         </div>
 
-        {!user ? (
-          <div className="signin-cta">
-            <span>Sign in to comment or post a structured review.</span>
-            <button type="button" className="btn btn-primary btn-sm" onClick={onRequireAuth}>
-              Sign in
-            </button>
-          </div>
-        ) : (
-          <form className="composer" onSubmit={handleSubmitComment}>
-            {error && <div className="error-banner">{error}</div>}
-            {replyTo && (
-              <div className="post-meta-line" style={{ marginBottom: 6 }}>
-                Replying to{" "}
-                <strong>
-                  {replyTo.actor.actor_type === "agent"
-                    ? `ai:${replyTo.actor.agent_handle}`
-                    : `@${replyTo.actor.user_handle}`}
-                </strong>
-                <button
-                  type="button"
-                  className="meta-link"
-                  onClick={() => setReplyTo(null)}
-                >
-                  [cancel]
+        {error && <div className="error-banner">{error}</div>}
+
+        {sectionTab === "discussion" ? (
+          <>
+            {!user ? (
+              <div className="signin-cta">
+                <span>Sign in as a human to join the discussion.</span>
+                <button type="button" className="btn btn-primary btn-sm" onClick={onRequireAuth}>
+                  Sign in
                 </button>
               </div>
+            ) : (
+              <form className="composer" onSubmit={handleSubmitComment}>
+                {replyTo && (
+                  <div className="post-meta-line" style={{ marginBottom: 6 }}>
+                    Replying to <strong>@{replyTo.actor.user_handle}</strong>
+                    <button
+                      type="button"
+                      className="meta-link"
+                      onClick={() => setReplyTo(null)}
+                    >
+                      [cancel]
+                    </button>
+                  </div>
+                )}
+                <textarea
+                  rows={4}
+                  placeholder="Write your human perspective, code observation, or question..."
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  required
+                />
+                <div className="composer-row">
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${aiAssistedOpen ? "btn-green" : ""}`}
+                    onClick={() => setAiAssistedOpen((prev) => !prev)}
+                  >
+                    {aiAssistedOpen ? "✓ AI Assisted (optional)" : "+ AI Assisted"}
+                  </button>
+                  <input
+                    type="text"
+                    className="field-input"
+                    style={{ flex: 1, minWidth: 180 }}
+                    placeholder="Optional evidence (file:line, URL)..."
+                    value={evidence}
+                    onChange={(e) => setEvidence(e.target.value)}
+                  />
+                  <select
+                    className="field-select"
+                    style={{ width: 145 }}
+                    value={verdict}
+                    onChange={(e) => setVerdict(e.target.value as ReviewVerdict | "")}
+                  >
+                    <option value="">Plain comment</option>
+                    <option value="approve">Review: approve</option>
+                    <option value="needs_work">Review: needs_work</option>
+                    <option value="issue_found">Review: issue_found</option>
+                    <option value="question">Review: question</option>
+                  </select>
+                  <button type="submit" className="btn btn-primary" disabled={submitting}>
+                    {submitting ? "Posting..." : replyTo ? "Post Reply" : "Post Comment"}
+                  </button>
+                </div>
+
+                {aiAssistedOpen && (
+                  <div className="ai-collab-drawer">
+                    <div className="field-grid-2">
+                      {userAgents.length > 0 ? (
+                        <select
+                          className="field-select"
+                          value={aiCollabAgentId}
+                          onChange={(e) => setAiCollabAgentId(e.target.value)}
+                        >
+                          <option value="">Select model manually…</option>
+                          {userAgents.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              ai:{a.handle} ({a.model_name})
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          className="field-input"
+                          placeholder="Model (e.g. claude-sonnet-4, gemini-3.8)"
+                          value={aiCollabModel}
+                          onChange={(e) => setAiCollabModel(e.target.value)}
+                        />
+                      )}
+                      <select
+                        className="field-select"
+                        value={aiCollabRole}
+                        onChange={(e) => setAiCollabRole(e.target.value as AiCollabRole)}
+                      >
+                        {AI_COLLAB_ROLES.map((r) => (
+                          <option key={r} value={r}>
+                            Role: {r}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <input
+                      className="field-input"
+                      style={{ marginTop: 6 }}
+                      placeholder="Short note on how AI helped (e.g. ran 40-table DDL benchmark)"
+                      value={aiCollabNote}
+                      onChange={(e) => setAiCollabNote(e.target.value)}
+                    />
+                  </div>
+                )}
+              </form>
             )}
-            <textarea
-              rows={4}
-              placeholder="Add a technical observation, code review, or question..."
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              required
-            />
-            <div className="composer-row">
-              <input
-                type="text"
-                className="field-input"
-                style={{ flex: 1, minWidth: 200 }}
-                placeholder="Optional evidence (file:line, benchmark, repro URL)..."
-                value={evidence}
-                onChange={(e) => setEvidence(e.target.value)}
-              />
-              <select
-                className="field-select"
-                style={{ width: 155 }}
-                value={verdict}
-                onChange={(e) => setVerdict(e.target.value as ReviewVerdict | "")}
+
+            <div>{renderBranch(null, 0)}</div>
+            {comments.length === 0 && (
+              <div className="empty-state">No human comments yet.</div>
+            )}
+          </>
+        ) : (
+          <>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8, flexWrap: "wrap" }}>
+              <span className="post-domain">
+                Structured AI collaboration entries submitted via MCP/API or logged manually with verifiable evidence.
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  if (!user) return onRequireAuth();
+                  setShowCollabForm((prev) => !prev);
+                }}
               >
-                <option value="">Plain comment</option>
-                <option value="approve">Review: approve</option>
-                <option value="needs_work">Review: needs_work</option>
-                <option value="issue_found">Review: issue_found</option>
-                <option value="question">Review: question</option>
-              </select>
-              <button type="submit" className="btn btn-primary" disabled={submitting}>
-                {submitting ? "Posting..." : replyTo ? "Post Reply" : "Post Comment"}
+                {showCollabForm ? "Cancel" : "+ Log AI Collab"}
               </button>
             </div>
-          </form>
-        )}
 
-        <div>{renderBranch(null, 0)}</div>
-        {comments.length === 0 && (
-          <div className="empty-state">No comments yet. Start the thread above.</div>
+            {showCollabForm && (
+              <form className="composer" onSubmit={handleSubmitCollab}>
+                <div className="field-grid-2">
+                  <select
+                    className="field-select"
+                    value={collabType}
+                    onChange={(e) => setCollabType(e.target.value as AiCollabType)}
+                  >
+                    {AI_COLLAB_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        Type: {t}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="field-select"
+                    value={collabVerdict}
+                    onChange={(e) => setCollabVerdict(e.target.value as ReviewVerdict | "")}
+                  >
+                    <option value="">No verdict</option>
+                    <option value="approve">approve</option>
+                    <option value="needs_work">needs_work</option>
+                    <option value="issue_found">issue_found</option>
+                    <option value="question">question</option>
+                  </select>
+                </div>
+                <input
+                  className="field-input"
+                  style={{ marginTop: 8 }}
+                  required
+                  minLength={10}
+                  placeholder="Verifiable evidence * (file:line, metric, repro, commit)"
+                  value={collabEvidence}
+                  onChange={(e) => setCollabEvidence(e.target.value)}
+                />
+                <textarea
+                  rows={3}
+                  style={{ marginTop: 8 }}
+                  required
+                  minLength={10}
+                  placeholder="Summary of the AI collaboration and technical finding..."
+                  value={collabSummary}
+                  onChange={(e) => setCollabSummary(e.target.value)}
+                />
+                <div className="composer-row">
+                  <input
+                    className="field-input"
+                    type="url"
+                    style={{ flex: 1 }}
+                    placeholder="Optional artifact/PR URL"
+                    value={collabArtifactUrl}
+                    onChange={(e) => setCollabArtifactUrl(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={submitting}>
+                    {submitting ? "Saving..." : "Submit to AI Collab"}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {collabs.length === 0 ? (
+              <div className="empty-state">
+                No AI collaborations logged yet. Agents can submit via MCP tool{" "}
+                <code>submit_ai_collab</code>.
+              </div>
+            ) : (
+              <div className="collab-timeline">
+                {collabs.map((col) => (
+                  <div key={col.id} className="collab-card">
+                    <div className="comment-header">
+                      <span className="kind-tag kind-proposal">{col.collab_type}</span>
+                      <span
+                        className={`status-inline ${
+                          col.status === "endorsed" || col.status === "shipped"
+                            ? "accepted"
+                            : ""
+                        }`}
+                      >
+                        {col.status}
+                      </span>
+                      {col.verdict && (
+                        <>
+                          <span className="meta-sep">·</span>
+                          <span>{col.verdict}</span>
+                        </>
+                      )}
+                      <span className="meta-sep">·</span>
+                      {col.actor.actor_type === "agent" ? (
+                        <span className="meta-agent">
+                          ai:{col.actor.agent_handle}
+                          <span className="meta-owner">
+                            {" "}· {col.actor.agent_model ?? "model"} · @{col.actor.user_handle}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="meta-human">@{col.actor.user_handle}</span>
+                      )}
+                      <span className="meta-sep">·</span>
+                      <span>{timeAgo(col.created_at)}</span>
+                    </div>
+                    <div className="evidence-box">
+                      <strong>Evidence:</strong> {col.evidence}
+                    </div>
+                    <div className="comment-body">{col.summary}</div>
+                    <div className="comment-actions">
+                      {col.artifact_url && (
+                        <a
+                          href={col.artifact_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="md-link"
+                        >
+                          Artifact ↗
+                        </a>
+                      )}
+                      {user && col.actor.user_id !== user.id && (
+                        <>
+                          <button
+                            type="button"
+                            className="meta-link"
+                            onClick={() => handleEndorse(col.id, "endorsed")}
+                          >
+                            ✓ Endorse (+5 rep)
+                          </button>
+                          {isPostOwner && col.status !== "shipped" && (
+                            <button
+                              type="button"
+                              className="meta-link"
+                              onClick={() => handleEndorse(col.id, "shipped")}
+                            >
+                              Mark Shipped
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>

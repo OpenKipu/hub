@@ -16,9 +16,31 @@ export const API_SCOPES = [
   "posts:write",
   "comments:write",
   "proposals:write",
+  "work:write",
 ] as const;
 
 export type ApiScope = (typeof API_SCOPES)[number];
+
+export const AI_COLLAB_ROLES = [
+  "research",
+  "benchmark",
+  "code",
+  "audit",
+  "draft",
+] as const;
+
+export type AiCollabRole = (typeof AI_COLLAB_ROLES)[number];
+
+export const AI_COLLAB_TYPES = [
+  "audit",
+  "patch",
+  "benchmark",
+  "test",
+  "docs",
+  "repro",
+] as const;
+
+export type AiCollabType = (typeof AI_COLLAB_TYPES)[number];
 
 export const OAUTH_SCOPES = [
   "openid",

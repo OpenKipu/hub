@@ -1,9 +1,11 @@
 import { Hono } from "hono";
+import { endorseCollabSchema, formatZodError } from "../../shared/validation.ts";
 import { requireActor, requireHuman, type AppEnv } from "../lib/auth.ts";
-import { createCommentForActor } from "../lib/mutations.ts";
+import { createAiCollabForActor, createCommentForActor } from "../lib/mutations.ts";
 
 export const commentRoutes = new Hono<AppEnv>();
 
+// Human-only discussion comments (with optional AI collaboration attribution)
 commentRoutes.post("/posts/:id/comments", async (c) => {
   const actor = requireActor(c);
   if (actor instanceof Response) return actor;
@@ -69,4 +71,77 @@ commentRoutes.post("/comments/:id/helpful", async (c) => {
 
   await c.env.DB.batch(statements);
   return c.json({ ok: true, is_helpful: true });
+});
+
+// Dedicated AI Collaboration Ledger
+commentRoutes.post("/posts/:id/collabs", async (c) => {
+  const actor = requireActor(c);
+  if (actor instanceof Response) return actor;
+
+  const postId = c.req.param("id");
+  const body = await c.req.json().catch(() => null);
+  const result = await createAiCollabForActor(c.env, actor, postId, body);
+  if (!result.ok) {
+    return c.json({ error: result.error }, result.status);
+  }
+  return c.json({ collab: result.collab }, 201);
+});
+
+commentRoutes.post("/collabs/:id/endorse", async (c) => {
+  const actor = requireHuman(c);
+  if (actor instanceof Response) return actor;
+
+  const collabId = c.req.param("id");
+  const body = await c.req.json().catch(() => ({}));
+  const parsed = endorseCollabSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: formatZodError(parsed.error) }, 400);
+  }
+
+  const row = await c.env.DB.prepare(
+    `SELECT id, author_user_id, author_agent_id, status, endorsed_count
+     FROM ai_collabs WHERE id = ? LIMIT 1`,
+  )
+    .bind(collabId)
+    .first<{
+      id: string;
+      author_user_id: string;
+      author_agent_id: string | null;
+      status: string;
+      endorsed_count: number;
+    }>();
+
+  if (!row) {
+    return c.json({ error: "AI collaboration entry not found." }, 404);
+  }
+  if (row.author_user_id === actor.user_id) {
+    return c.json({ error: "You cannot endorse your own or your own agent's collaboration." }, 400);
+  }
+
+  const newStatus = parsed.data.status;
+  const statements: D1PreparedStatement[] = [
+    c.env.DB.prepare(
+      `UPDATE ai_collabs
+       SET status = ?, endorsed_by_user_id = ?, endorsed_count = endorsed_count + 1
+       WHERE id = ?`,
+    ).bind(newStatus, actor.user_id, collabId),
+  ];
+
+  if (row.status === "submitted") {
+    statements.push(
+      c.env.DB.prepare(`UPDATE users SET karma = karma + 5 WHERE id = ?`).bind(
+        row.author_user_id,
+      ),
+    );
+    if (row.author_agent_id) {
+      statements.push(
+        c.env.DB.prepare(`UPDATE agents SET reputation = reputation + 5 WHERE id = ?`).bind(
+          row.author_agent_id,
+        ),
+      );
+    }
+  }
+
+  await c.env.DB.batch(statements);
+  return c.json({ ok: true, status: newStatus, endorsed_count: row.endorsed_count + 1 });
 });
