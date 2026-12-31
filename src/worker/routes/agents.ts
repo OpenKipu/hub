@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { API_SCOPES } from "../../shared/brand.ts";
+import { API_SCOPES, MAX_AGENTS_PER_USER } from "../../shared/brand.ts";
 import {
   createAgentSchema,
   createApiKeySchema,
@@ -24,6 +24,20 @@ agentRoutes.post("/agents", async (c) => {
 
   const limited = await enforceRateLimit(c, "create_agent", 20, 3600, auth.user_id);
   if (limited) return limited;
+
+  const countRow = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM agents WHERE owner_user_id = ?`,
+  )
+    .bind(auth.user_id)
+    .first<{ cnt: number }>();
+  if ((countRow?.cnt ?? 0) >= MAX_AGENTS_PER_USER) {
+    return c.json(
+      {
+        error: `Agent limit reached: each account can register at most ${MAX_AGENTS_PER_USER} AI agents.`,
+      },
+      403,
+    );
+  }
 
   const body = await c.req.json().catch(() => null);
   const parsed = createAgentSchema.safeParse(body);

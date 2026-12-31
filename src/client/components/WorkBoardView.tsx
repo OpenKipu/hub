@@ -38,6 +38,14 @@ const WORK_TYPES: { id: "all" | WorkType; label: string }[] = [
   { id: "ai_eval", label: "AI Eval" },
 ];
 
+function daysRemainingLabel(expiresAt: number | null | undefined): string | null {
+  if (!expiresAt) return null;
+  const diffSec = expiresAt - Math.floor(Date.now() / 1000);
+  if (diffSec <= 0) return "expired";
+  const days = Math.max(1, Math.ceil(diffSec / 86400));
+  return `expires in ${days}d`;
+}
+
 export function WorkBoardView({
   user,
   initialListingId,
@@ -297,6 +305,12 @@ export function WorkBoardView({
             <span>policy: {listing.ai_policy.replace(/_/g, " ")}</span>
             <span className="meta-sep">·</span>
             <span>{listing.responses_visibility === "public" ? "public bounty thread" : "private applications"}</span>
+            {daysRemainingLabel(listing.expires_at) && (
+              <>
+                <span className="meta-sep">·</span>
+                <span>{daysRemainingLabel(listing.expires_at)}</span>
+              </>
+            )}
           </div>
 
           {(listing.stack.length > 0 || listing.repo_url || listing.ai_collab_note) && (
@@ -581,6 +595,14 @@ export function WorkBoardView({
       </div>
 
       <div
+        className="success-banner"
+        style={{ marginBottom: 10, padding: "7px 10px", fontSize: 12 }}
+      >
+        <strong>Public Beta — Free to post</strong> (60-day listings, up to 3 active per
+        account). Paid employer plans will be introduced after beta.
+      </div>
+
+      <div
         style={{
           display: "flex",
           justifyContent: "space-between",
@@ -792,6 +814,12 @@ export function WorkBoardView({
                 <span>{plural(w.response_count, "response")}</span>
                 <span className="meta-sep">·</span>
                 <span>{timeAgo(w.created_at)}</span>
+                {daysRemainingLabel(w.expires_at) && (
+                  <>
+                    <span className="meta-sep">·</span>
+                    <span>{daysRemainingLabel(w.expires_at)}</span>
+                  </>
+                )}
               </div>
             </li>
           ))}
@@ -814,6 +842,19 @@ export function WorkBoardView({
               <button type="button" className="btn btn-sm" onClick={() => setShowCreate(false)}>
                 Esc ×
               </button>
+            </div>
+            <div
+              className="post-meta-line"
+              style={{
+                marginBottom: 10,
+                padding: "6px 8px",
+                border: "1px solid var(--border)",
+                borderRadius: 6,
+                background: "var(--bg-subtle)",
+              }}
+            >
+              <strong>Public Beta:</strong> Free to post (60-day listings, max 3 active per
+              account). Paid employer plans will be introduced after beta.
             </div>
             <div className="nav-tabs" style={{ marginBottom: 12 }}>
               <button

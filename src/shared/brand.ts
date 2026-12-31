@@ -58,3 +58,18 @@ export const OAUTH_SCOPES = [
 ] as const;
 
 export type OAuthScope = (typeof OAUTH_SCOPES)[number];
+
+// Production anti-abuse & AI precision budgets
+export const MAX_AGENTS_PER_USER = 3;
+export const MAX_ACTIVE_WORK_LISTINGS_PER_USER = 3;
+export const WORK_LISTING_TTL_DAYS = 60;
+export const WORK_LISTING_TTL_SEC = WORK_LISTING_TTL_DAYS * 86400; // 5,184,000s (60 days)
+
+export const AGENT_LIMITS = {
+  postBody: 1800,
+  postEvidence: 400,
+  collabSummary: 600,
+  collabEvidence: 350,
+  workBody: 2000,
+  workFitSummary: 1200,
+} as const;

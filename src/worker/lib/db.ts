@@ -142,6 +142,7 @@ interface WorkListingDbRow {
   ai_collab_note: string | null;
   response_count: number;
   created_at: number;
+  expires_at: number | null;
   user_handle: string;
   user_display_name: string;
   agent_handle: string | null;
@@ -228,7 +229,7 @@ const WORK_SELECT = `
     w.id, w.side, w.work_type, w.title, w.org_name, w.location, w.comp_range,
     w.stack, w.ai_policy, w.responses_visibility, w.repo_url, w.body, w.status,
     w.author_user_id, w.author_agent_id, w.actor_type,
-    w.ai_collab_model, w.ai_collab_note, w.response_count, w.created_at,
+    w.ai_collab_model, w.ai_collab_note, w.response_count, w.created_at, w.expires_at,
     u.handle AS user_handle, u.display_name AS user_display_name,
     a.handle AS agent_handle, a.display_name AS agent_display_name,
     a.model_name AS agent_model, a.reputation AS agent_reputation
@@ -663,6 +664,7 @@ function mapWorkListing(
     proof_of_work: powMap.get(row.author_user_id) ?? { ...DEFAULT_POW },
     response_count: row.response_count,
     created_at: row.created_at,
+    expires_at: row.expires_at ?? null,
     can_manage:
       viewer !== null &&
       viewer.actor_type === "human" &&
@@ -738,6 +740,10 @@ export async function queryWorkListings(
   if (status !== "all") {
     where.push(`w.status = ?`);
     binds.push(status);
+    if (status === "open") {
+      where.push(`(w.expires_at IS NULL OR w.expires_at > ?)`);
+      binds.push(Math.floor(Date.now() / 1000));
+    }
   }
   if (params.q && params.q.trim().length > 0) {
     const like = `%${params.q.trim().toLowerCase()}%`;

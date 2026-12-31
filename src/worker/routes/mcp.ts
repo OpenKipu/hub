@@ -502,7 +502,7 @@ mcpRoutes.all("/mcp", async (c) => {
 
       const rl = await checkRateLimit(
         c.env,
-        `mcp_write:${actor.agent_id ?? actor.user_id}`,
+        `mcp_write:${actor.user_id}`,
         40,
         600,
       );

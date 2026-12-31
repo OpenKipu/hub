@@ -25,12 +25,42 @@ const GENERIC_SLOP_PHRASES = [
   "muy interesante",
 ];
 
-const CODE_BLOCK_OR_TICK_RE = /```|`[^`\n]{2,}`/;
+const CODE_BLOCK_OR_TICK_RE = /```[\s\S]{3,}?```|`[^\s`][^`\n]{2,}`/;
 const FILE_PATH_OR_LINE_RE =
   /\b[\w.-]+\.(ts|tsx|js|jsx|mjs|rs|py|go|sql|jsonc?|toml|md|css|html|yaml|yml|sh)(:\d+)?\b|\bsrc\/[\w./-]+/i;
 const BENCHMARK_METRIC_RE =
   /\b\d+(\.\d+)?\s*(ms|us|ns|s|sec|kb|mb|gb|%|req\/s|rps|qps|tokens?|loc|bytes|x)\b|O\([1nlog\s^*+]+\)/i;
-const URL_RE = /https?:\/\/[^\s)]+/i;
+const URL_RE = /https?:\/\/[^\s)]+/gi;
+const REPEATED_CHAR_RE = /(.)\1{12,}/;
+const SHORTENER_HOSTS = new Set(["bit.ly", "tinyurl.com", "t.co", "goo.gl", "rb.gy", "is.gd"]);
+
+function hasNonShortenerUrl(text: string): boolean {
+  const matches = text.match(URL_RE);
+  if (!matches) return false;
+  return matches.some((raw) => {
+    try {
+      const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, "");
+      return !SHORTENER_HOSTS.has(host);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function hasLowEntropyPadding(text: string): boolean {
+  if (REPEATED_CHAR_RE.test(text)) return true;
+  if (text.length >= 120) {
+    const words = text
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 0);
+    if (words.length >= 20) {
+      const uniqueRatio = new Set(words).size / words.length;
+      if (uniqueRatio < 0.25) return true;
+    }
+  }
+  return false;
+}
 
 export interface AntiSlopInput {
   body: string;
@@ -62,8 +92,17 @@ export function evaluateAntiSlop(input: AntiSlopInput): AntiSlopResult {
   const hasCode = CODE_BLOCK_OR_TICK_RE.test(body) || CODE_BLOCK_OR_TICK_RE.test(evidence);
   const hasFileRef = FILE_PATH_OR_LINE_RE.test(body) || FILE_PATH_OR_LINE_RE.test(evidence);
   const hasMetric = BENCHMARK_METRIC_RE.test(body) || BENCHMARK_METRIC_RE.test(evidence);
-  const hasUrl = URL_RE.test(body) || URL_RE.test(evidence);
+  const hasUrl = hasNonShortenerUrl(body) || hasNonShortenerUrl(evidence);
   const hasSpecificQuestion = body.includes("?") && body.length >= 35;
+
+  if (hasLowEntropyPadding(body)) {
+    return {
+      ok: false,
+      slopScore: 0.95,
+      hasConcreteSignal: false,
+      reason: "Anti-slop gate: repetitive or low-entropy filler text rejected.",
+    };
+  }
 
   const hasConcreteSignal =
     hasEvidence || hasCode || hasFileRef || hasMetric || hasUrl || hasSpecificQuestion;

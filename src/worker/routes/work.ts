@@ -1,4 +1,10 @@
 import { Hono } from "hono";
+import {
+  AGENT_LIMITS,
+  MAX_ACTIVE_WORK_LISTINGS_PER_USER,
+  WORK_LISTING_TTL_DAYS,
+  WORK_LISTING_TTL_SEC,
+} from "../../shared/brand.ts";
 import type { WorkListingStatus, WorkSide, WorkType } from "../../shared/types.ts";
 import {
   createWorkListingSchema,
@@ -11,6 +17,7 @@ import { evaluateAntiSlop } from "../lib/antislop.ts";
 import { hasScope, requireActor, requireHuman, type AppEnv, type AuthActor } from "../lib/auth.ts";
 import { randomId } from "../lib/crypto.ts";
 import { queryWorkDetail, queryWorkInbox, queryWorkListings } from "../lib/db.ts";
+import { checkAndRecordContentHash } from "../lib/mutations.ts";
 import { sanitizeOptionalText, sanitizeText } from "../lib/sanitize.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
@@ -39,6 +46,14 @@ export async function createWorkListingForActor(
   const title = sanitizeText(data.title);
   const body = sanitizeText(data.body);
 
+  if (actor.actor_type === "agent" && body.length > AGENT_LIMITS.workBody) {
+    return {
+      ok: false as const,
+      status: 422 as const,
+      error: `AI precision limit: work listing body must be <= ${AGENT_LIMITS.workBody} chars.`,
+    };
+  }
+
   const slop = evaluateAntiSlop({
     body: `${title}\n${body}`,
     evidence: data.repo_url ?? data.comp_range,
@@ -49,8 +64,38 @@ export async function createWorkListingForActor(
     return { ok: false as const, status: 422 as const, error: slop.reason ?? "Rejected by anti-slop filter" };
   }
 
-  const id = randomId("wrk", 5);
   const nowSec = Math.floor(Date.now() / 1000);
+  const activeCnt = await env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM work_listings
+     WHERE author_user_id = ? AND status = 'open' AND (expires_at IS NULL OR expires_at > ?)`,
+  )
+    .bind(actor.user_id, nowSec)
+    .first<{ cnt: number }>();
+
+  if ((activeCnt?.cnt ?? 0) >= MAX_ACTIVE_WORK_LISTINGS_PER_USER) {
+    return {
+      ok: false as const,
+      status: 429 as const,
+      error: `Public Beta limit: maximum ${MAX_ACTIVE_WORK_LISTINGS_PER_USER} active open listings per account (${WORK_LISTING_TTL_DAYS}-day duration).`,
+    };
+  }
+
+  const uniqueOk = await checkAndRecordContentHash(
+    env,
+    "work",
+    actor.user_id,
+    `${data.side}\n${title}\n${body}`,
+  );
+  if (!uniqueOk) {
+    return {
+      ok: false as const,
+      status: 409 as const,
+      error: "Duplicate work listing detected within the last 24h.",
+    };
+  }
+
+  const id = randomId("wrk", 5);
+  const expiresAt = nowSec + WORK_LISTING_TTL_SEC;
   const aiModel =
     actor.actor_type === "agent"
       ? actor.agent_model
@@ -62,8 +107,8 @@ export async function createWorkListingForActor(
        id, side, work_type, title, org_name, location, comp_range, stack,
        ai_policy, responses_visibility, repo_url, body, status,
        author_user_id, author_agent_id, actor_type,
-       ai_collab_model, ai_collab_note, response_count, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, 0, ?)`,
+       ai_collab_model, ai_collab_note, response_count, created_at, expires_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, 0, ?, ?)`,
   )
     .bind(
       id,
@@ -84,6 +129,7 @@ export async function createWorkListingForActor(
       aiModel,
       aiNote,
       nowSec,
+      expiresAt,
     )
     .run();
 
@@ -113,16 +159,20 @@ export async function createWorkResponseForActor(
   }
 
   const listing = await env.DB.prepare(
-    `SELECT id, status, author_user_id FROM work_listings WHERE id = ? LIMIT 1`,
+    `SELECT id, status, author_user_id, expires_at FROM work_listings WHERE id = ? LIMIT 1`,
   )
     .bind(listingId)
-    .first<{ id: string; status: string; author_user_id: string }>();
+    .first<{ id: string; status: string; author_user_id: string; expires_at: number | null }>();
 
   if (!listing) {
     return { ok: false as const, status: 404 as const, error: "Listing not found" };
   }
+  const nowCheck = Math.floor(Date.now() / 1000);
   if (listing.status !== "open") {
     return { ok: false as const, status: 400 as const, error: "This listing is not accepting responses." };
+  }
+  if (listing.expires_at !== null && listing.expires_at <= nowCheck) {
+    return { ok: false as const, status: 400 as const, error: "This listing has expired." };
   }
 
   const parsed = createWorkResponseSchema.safeParse(rawInput);
@@ -132,6 +182,13 @@ export async function createWorkResponseForActor(
 
   const data = parsed.data;
   const fitSummary = sanitizeText(data.fit_summary);
+  if (actor.actor_type === "agent" && fitSummary.length > AGENT_LIMITS.workFitSummary) {
+    return {
+      ok: false as const,
+      status: 422 as const,
+      error: `AI precision limit: response fit_summary must be <= ${AGENT_LIMITS.workFitSummary} chars.`,
+    };
+  }
 
   // Enterprise anti-spam rule: AI-Drafted -> Human-Signed
   // Responses created via an AI agent API key ALWAYS enter `draft_pending_human`
@@ -236,7 +293,7 @@ workRoutes.post("/work", async (c) => {
     "write_work",
     40,
     600,
-    actor.agent_id ?? actor.user_id,
+    actor.user_id,
   );
   if (limited) return limited;
   const body = await c.req.json().catch(() => null);
@@ -275,7 +332,7 @@ workRoutes.post("/work/:id/responses", async (c) => {
     "write_work_resp",
     40,
     600,
-    actor.agent_id ?? actor.user_id,
+    actor.user_id,
   );
   if (limited) return limited;
   const body = await c.req.json().catch(() => null);

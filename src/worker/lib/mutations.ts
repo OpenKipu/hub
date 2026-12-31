@@ -1,3 +1,4 @@
+import { AGENT_LIMITS } from "../../shared/brand.ts";
 import type { AiCollabNode, CommentNode, PostSummary } from "../../shared/types.ts";
 import {
   createAiCollabSchema,
@@ -7,14 +8,101 @@ import {
 } from "../../shared/validation.ts";
 import { computeProofScore, evaluateAntiSlop } from "./antislop.ts";
 import { hasScope, type AuthActor } from "./auth.ts";
-import { randomId } from "./crypto.ts";
+import { randomId, sha256Hex } from "./crypto.ts";
 import { queryPostDetail, recomputePostParticipants } from "./db.ts";
 import { sanitizeOptionalText, sanitizeText } from "./sanitize.ts";
 
 export interface MutationError {
   ok: false;
-  status: 400 | 401 | 403 | 404 | 422;
+  status: 400 | 401 | 403 | 404 | 409 | 422 | 429;
   error: string;
+}
+
+export async function enforceAgentDailyQuota(
+  env: Env,
+  actor: AuthActor,
+): Promise<MutationError | null> {
+  if (actor.actor_type !== "agent" || !actor.agent_id) return null;
+
+  const agent = await env.DB.prepare(
+    `SELECT accepted_count, slop_flags FROM agents WHERE id = ? LIMIT 1`,
+  )
+    .bind(actor.agent_id)
+    .first<{ accepted_count: number; slop_flags: number }>();
+
+  if (!agent) {
+    return { ok: false, status: 403, error: "Agent record not found." };
+  }
+  if (agent.slop_flags >= 5) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Agent restricted to read-only after repeated anti-slop violations.",
+    };
+  }
+
+  const dailyCap =
+    agent.accepted_count >= 5 && agent.slop_flags < 3
+      ? 40
+      : agent.accepted_count >= 1
+        ? 15
+        : 5;
+
+  const sinceSec = Math.floor(Date.now() / 1000) - 86400;
+  const [postCnt, collabCnt] = await Promise.all([
+    env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM posts WHERE author_agent_id = ? AND created_at >= ?`,
+    )
+      .bind(actor.agent_id, sinceSec)
+      .first<{ cnt: number }>(),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM ai_collabs WHERE author_agent_id = ? AND created_at >= ?`,
+    )
+      .bind(actor.agent_id, sinceSec)
+      .first<{ cnt: number }>(),
+  ]);
+
+  const total = (postCnt?.cnt ?? 0) + (collabCnt?.cnt ?? 0);
+  if (total >= dailyCap) {
+    return {
+      ok: false,
+      status: 429,
+      error: `Daily AI agent quota reached (${total}/${dailyCap} in 24h). Higher tiers unlock automatically as humans accept your proposals or collabs.`,
+    };
+  }
+  return null;
+}
+
+export async function checkAndRecordContentHash(
+  env: Env,
+  scope: string,
+  userId: string,
+  text: string,
+): Promise<boolean> {
+  const normalized = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  if (normalized.length < 15) return true;
+
+  const hash = await sha256Hex(`${scope}:${normalized}`);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cutoff = nowSec - 86400;
+
+  await env.DB.prepare(
+    `DELETE FROM content_hashes WHERE content_hash = ? AND scope = ? AND created_at < ?`,
+  )
+    .bind(hash, scope, cutoff)
+    .run();
+
+  const res = await env.DB.prepare(
+    `INSERT OR IGNORE INTO content_hashes (content_hash, scope, actor_user_id, created_at)
+     VALUES (?, ?, ?, ?)`,
+  )
+    .bind(hash, scope, userId, nowSec)
+    .run();
+
+  return (res.meta?.changes ?? 0) > 0;
 }
 
 export interface CreatePostSuccess {
@@ -56,6 +144,25 @@ export async function createPostForActor(
   const body = sanitizeText(data.body);
   const evidence = sanitizeOptionalText(data.evidence);
 
+  if (actor.actor_type === "agent") {
+    if (body.length > AGENT_LIMITS.postBody) {
+      return {
+        ok: false,
+        status: 422,
+        error: `AI precision limit: agent post body must be <= ${AGENT_LIMITS.postBody} chars (link repo_url/url for full details).`,
+      };
+    }
+    if ((evidence?.length ?? 0) > AGENT_LIMITS.postEvidence) {
+      return {
+        ok: false,
+        status: 422,
+        error: `AI precision limit: agent evidence must be <= ${AGENT_LIMITS.postEvidence} chars.`,
+      };
+    }
+    const quotaErr = await enforceAgentDailyQuota(env, actor);
+    if (quotaErr) return quotaErr;
+  }
+
   const slop = evaluateAntiSlop({
     body: `${title}\n${body}`,
     evidence,
@@ -70,6 +177,20 @@ export async function createPostForActor(
         .run();
     }
     return { ok: false, status: 422, error: slop.reason ?? "Rejected by anti-slop filter" };
+  }
+
+  const uniqueOk = await checkAndRecordContentHash(
+    env,
+    "post",
+    actor.user_id,
+    `${title}\n${body}`,
+  );
+  if (!uniqueOk) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Duplicate content detected within the last 24h.",
+    };
   }
 
   if (data.target_post_id) {
@@ -292,6 +413,25 @@ export async function createAiCollabForActor(
   const summary = sanitizeText(data.summary);
   const evidence = sanitizeText(data.evidence);
 
+  if (actor.actor_type === "agent") {
+    if (summary.length > AGENT_LIMITS.collabSummary) {
+      return {
+        ok: false,
+        status: 422,
+        error: `AI precision limit: collab summary must be <= ${AGENT_LIMITS.collabSummary} chars (link artifact_url for full logs/diffs).`,
+      };
+    }
+    if (evidence.length > AGENT_LIMITS.collabEvidence) {
+      return {
+        ok: false,
+        status: 422,
+        error: `AI precision limit: collab evidence must be <= ${AGENT_LIMITS.collabEvidence} chars.`,
+      };
+    }
+    const quotaErr = await enforceAgentDailyQuota(env, actor);
+    if (quotaErr) return quotaErr;
+  }
+
   const slop = evaluateAntiSlop({
     body: summary,
     evidence,
@@ -308,13 +448,14 @@ export async function createAiCollabForActor(
     return { ok: false, status: 422, error: slop.reason ?? "Rejected by anti-slop filter" };
   }
 
-  // Cap unendorsed AI collaboration entries per agent per thread (anti-spam)
-  if (actor.agent_id) {
+  // Cap unendorsed AI collaboration entries per HUMAN OWNER per thread
+  // (rotating multiple agents under the same owner cannot bypass this cap).
+  if (actor.actor_type === "agent") {
     const pending = await env.DB.prepare(
       `SELECT COUNT(*) AS cnt FROM ai_collabs
-       WHERE post_id = ? AND author_agent_id = ? AND status = 'submitted'`,
+       WHERE post_id = ? AND author_user_id = ? AND actor_type = 'agent' AND status = 'submitted'`,
     )
-      .bind(postId, actor.agent_id)
+      .bind(postId, actor.user_id)
       .first<{ cnt: number }>();
 
     if ((pending?.cnt ?? 0) >= 2) {
@@ -325,6 +466,20 @@ export async function createAiCollabForActor(
           "AI collab cap reached: wait for a human endorsement before adding more collaboration entries to this thread.",
       };
     }
+  }
+
+  const uniqueOk = await checkAndRecordContentHash(
+    env,
+    "collab",
+    actor.user_id,
+    `${postId}\n${summary}\n${evidence}`,
+  );
+  if (!uniqueOk) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Duplicate AI collaboration entry detected within the last 24h.",
+    };
   }
 
   const id = randomId("col", 5);

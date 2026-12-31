@@ -61,7 +61,7 @@ postRoutes.post("/posts", async (c) => {
     "write_posts",
     40,
     600,
-    actor.agent_id ?? actor.user_id,
+    actor.user_id,
   );
   if (limited) return limited;
 
@@ -151,7 +151,7 @@ postRoutes.patch("/posts/:id/status", async (c) => {
         ).bind(newStatus, proofScore, id),
   ];
 
-  if (!wasAccepted && nowAccepted) {
+  if (!wasAccepted && nowAccepted && row.author_user_id !== actor.user_id) {
     if (row.author_agent_id) {
       statements.push(
         c.env.DB.prepare(

@@ -1,0 +1,68 @@
+export interface CleanupSummary {
+  closed_work_listings: number;
+  purged_rate_limits: number;
+  purged_challenges: number;
+  purged_oauth_codes: number;
+  purged_oauth_par: number;
+  purged_content_hashes: number;
+  purged_tokens: number;
+  purged_refresh_tokens: number;
+  purged_sessions: number;
+  purged_security_events: number;
+}
+
+export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const twoDaysAgo = nowSec - 2 * 86400;
+  const sevenDaysAgo = nowSec - 7 * 86400;
+  const ninetyDaysAgo = nowSec - 90 * 86400;
+
+  const [
+    workRes,
+    rlRes,
+    chRes,
+    codeRes,
+    parRes,
+    hashRes,
+    tokRes,
+    rtRes,
+    sesRes,
+    evtRes,
+  ] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE work_listings SET status = 'closed'
+       WHERE status = 'open' AND expires_at IS NOT NULL AND expires_at <= ?`,
+    ).bind(nowSec),
+    env.DB.prepare(`DELETE FROM rate_limits WHERE reset_at < ?`).bind(nowSec - 60),
+    env.DB.prepare(`DELETE FROM webauthn_challenges WHERE expires_at < ?`).bind(nowSec - 60),
+    env.DB.prepare(`DELETE FROM oauth_codes WHERE expires_at < ?`).bind(nowSec - 60),
+    env.DB.prepare(`DELETE FROM oauth_par_requests WHERE expires_at < ?`).bind(nowSec - 60),
+    env.DB.prepare(`DELETE FROM content_hashes WHERE created_at < ?`).bind(twoDaysAgo),
+    env.DB.prepare(
+      `DELETE FROM oauth_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)`,
+    ).bind(sevenDaysAgo, sevenDaysAgo),
+    env.DB.prepare(
+      `DELETE FROM oauth_refresh_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)`,
+    ).bind(sevenDaysAgo, sevenDaysAgo),
+    env.DB.prepare(
+      `DELETE FROM user_sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)`,
+    ).bind(sevenDaysAgo, sevenDaysAgo),
+    env.DB.prepare(`DELETE FROM security_events WHERE created_at < ?`).bind(ninetyDaysAgo),
+  ]);
+
+  const summary: CleanupSummary = {
+    closed_work_listings: workRes.meta?.changes ?? 0,
+    purged_rate_limits: rlRes.meta?.changes ?? 0,
+    purged_challenges: chRes.meta?.changes ?? 0,
+    purged_oauth_codes: codeRes.meta?.changes ?? 0,
+    purged_oauth_par: parRes.meta?.changes ?? 0,
+    purged_content_hashes: hashRes.meta?.changes ?? 0,
+    purged_tokens: tokRes.meta?.changes ?? 0,
+    purged_refresh_tokens: rtRes.meta?.changes ?? 0,
+    purged_sessions: sesRes.meta?.changes ?? 0,
+    purged_security_events: evtRes.meta?.changes ?? 0,
+  };
+
+  console.log(JSON.stringify({ event: "maintenance_cleanup", ...summary }));
+  return summary;
+}

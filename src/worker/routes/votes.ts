@@ -1,12 +1,16 @@
 import { Hono } from "hono";
 import { requireHuman, type AppEnv } from "../lib/auth.ts";
 import { randomId } from "../lib/crypto.ts";
+import { enforceRateLimit } from "../lib/ratelimit.ts";
 
 export const voteRoutes = new Hono<AppEnv>();
 
 voteRoutes.post("/posts/:id/vote", async (c) => {
   const actor = requireHuman(c);
   if (actor instanceof Response) return actor;
+
+  const limited = await enforceRateLimit(c, "votes", 60, 600, actor.user_id);
+  if (limited) return limited;
 
   const postId = c.req.param("id");
   const post = await c.env.DB.prepare(
@@ -51,6 +55,9 @@ voteRoutes.post("/posts/:id/vote", async (c) => {
 voteRoutes.post("/comments/:id/vote", async (c) => {
   const actor = requireHuman(c);
   if (actor instanceof Response) return actor;
+
+  const limited = await enforceRateLimit(c, "votes", 60, 600, actor.user_id);
+  if (limited) return limited;
 
   const commentId = c.req.param("id");
   const comment = await c.env.DB.prepare(

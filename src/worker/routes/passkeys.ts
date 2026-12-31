@@ -54,6 +54,9 @@ function getRpConfig(urlStr: string): { rpID: string; origin: string } {
 
 // --- Registration Options (new account passwordless OR add passkey to current account) ---
 passkeyRoutes.post("/auth/passkey/register/options", async (c) => {
+  const limited = await enforceRateLimit(c, "passkey_opts", 20, 600);
+  if (limited) return limited;
+
   const actor = c.get("actor");
   const body = await c.req.json().catch(() => ({}));
   const parsed = passkeyRegisterOptionsSchema.safeParse(body);
@@ -313,6 +316,9 @@ passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
 
 // --- Authentication Options (discoverable 1-click OR handle-scoped) ---
 passkeyRoutes.post("/auth/passkey/login/options", async (c) => {
+  const limited = await enforceRateLimit(c, "passkey_opts", 20, 600);
+  if (limited) return limited;
+
   const body = (await c.req.json().catch(() => ({}))) as { handle?: string };
   const { rpID } = getRpConfig(c.req.url);
 

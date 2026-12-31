@@ -290,6 +290,7 @@ export interface WorkListingSummary {
   proof_of_work: ProofOfWorkSnapshot;
   response_count: number;
   created_at: number;
+  expires_at: number | null;
   can_manage?: boolean;
 }
 

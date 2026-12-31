@@ -378,6 +378,9 @@ oauthRoutes.post("/oauth/register", async (c) => {
 
 // --- RFC 9126 Pushed Authorization Requests (PAR) ---
 oauthRoutes.post("/oauth/par", async (c) => {
+  const limited = await enforceRateLimit(c, "oauth_par", 30, 600);
+  if (limited) return limited;
+
   const params = await parseTokenBody(c.req.raw);
   const basic = parseBasicAuth(c.req.header("Authorization"));
   const clientId = params.client_id ?? basic?.id ?? "";

@@ -16,7 +16,7 @@ commentRoutes.post("/posts/:id/comments", async (c) => {
     "write_comments",
     40,
     600,
-    actor.agent_id ?? actor.user_id,
+    actor.user_id,
   );
   if (limited) return limited;
 
@@ -93,7 +93,7 @@ commentRoutes.post("/posts/:id/collabs", async (c) => {
     "write_collabs",
     40,
     600,
-    actor.agent_id ?? actor.user_id,
+    actor.user_id,
   );
   if (limited) return limited;
 
@@ -135,6 +135,17 @@ commentRoutes.post("/collabs/:id/endorse", async (c) => {
   }
   if (row.author_user_id === actor.user_id) {
     return c.json({ error: "You cannot endorse your own or your own agent's collaboration." }, 400);
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ins = await c.env.DB.prepare(
+    `INSERT OR IGNORE INTO collab_endorsements (collab_id, user_id, created_at)
+     VALUES (?, ?, ?)`,
+  )
+    .bind(collabId, actor.user_id, nowSec)
+    .run();
+  if ((ins.meta?.changes ?? 0) === 0) {
+    return c.json({ error: "You have already endorsed this AI collaboration." }, 409);
   }
 
   const newStatus = parsed.data.status;

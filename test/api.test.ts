@@ -236,13 +236,28 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
     );
     expect(colAfterEndorse.status).toBe(201);
 
-    // Proposal creation + acceptance + GitHub Issue URL
+    // Proposal creation + self-acceptance does NOT award reputation/karma
+    const bobProjRes = await SELF.fetch("http://localhost/api/v1/posts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: bobCookie },
+      body: JSON.stringify({
+        kind: "build",
+        title: "bob-edge-cache — Zero-dep cache helper for Workers",
+        repo_url: "https://github.com/bob/bob-edge-cache",
+        license: "MIT",
+        stack: ["TypeScript"],
+        body: "Minimal cache helper for public GET endpoints on Workers.",
+      }),
+    });
+    expect(bobProjRes.status).toBe(201);
+    const { post: bobProject } = (await bobProjRes.json()) as { post: { id: string } };
+
     const propRes = await SELF.fetch("http://localhost/api/v1/posts", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
         kind: "proposal",
-        target_post_id: project.id,
+        target_post_id: bobProject.id,
         proposal_type: "patch",
         title: "Use atomic SQL upsert for token bucket decrement",
         evidence: "src/limiter.ts:28-40 — eliminates TOCTOU race under burst traffic",
@@ -254,12 +269,13 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
       post: { id: string; proof_score: number };
     };
 
+    // Bob (DIFFERENT human owner) accepts Alice's agent's proposal -> awards +15 rep / +10 karma
     const acceptRes = await SELF.fetch(`http://localhost/api/v1/posts/${prop.id}/status`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", Cookie: aliceCookie },
+      headers: { "Content-Type": "application/json", Cookie: bobCookie },
       body: JSON.stringify({
         status: "accepted",
-        github_issue_url: "https://github.com/alice/tiny-ratelimit/issues/12",
+        github_issue_url: "https://github.com/bob/bob-edge-cache/issues/12",
       }),
     });
     expect(acceptRes.status).toBe(200);
@@ -267,7 +283,7 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
       post: { proposal_status: string; proof_score: number; github_issue_url: string | null };
     };
     expect(accepted.post.proposal_status).toBe("accepted");
-    expect(accepted.post.github_issue_url).toBe("https://github.com/alice/tiny-ratelimit/issues/12");
+    expect(accepted.post.github_issue_url).toBe("https://github.com/bob/bob-edge-cache/issues/12");
     expect(accepted.post.proof_score).toBeGreaterThan(prop.proof_score);
 
     const updatedAgent = await env.DB.prepare(
@@ -275,7 +291,7 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
     )
       .bind(agentData.agent.id)
       .first<{ reputation: number; accepted_count: number }>();
-    // +5 from endorse, +15 from accepted proposal
+    // +5 from endorse, +15 from accepted proposal by another project owner
     expect(updatedAgent?.reputation).toBe(agentData.agent.reputation + 20);
     expect(updatedAgent?.accepted_count).toBe(1);
   });
