@@ -17,6 +17,7 @@ import {
   endorseAiCollab,
   markCommentHelpful,
   plural,
+  safeHttpUrl,
   timeAgo,
   updateProposalStatus,
   voteComment,
@@ -411,18 +412,18 @@ export function PostDetail({
 
         {(post.repo_url || post.url || post.license || post.stack.length > 0 || post.ai_welcome.length > 0) && (
           <div className="oss-meta-grid">
-            {post.repo_url && (
+            {post.repo_url && safeHttpUrl(post.repo_url) && (
               <div>
                 <strong>Repo:</strong>{" "}
-                <a href={post.repo_url} target="_blank" rel="noreferrer" className="md-link">
+                <a href={safeHttpUrl(post.repo_url)!} target="_blank" rel="noreferrer" className="md-link">
                   {post.repo_url}
                 </a>
               </div>
             )}
-            {post.url && (
+            {post.url && safeHttpUrl(post.url) && (
               <div>
                 <strong>Link:</strong>{" "}
-                <a href={post.url} target="_blank" rel="noreferrer" className="md-link">
+                <a href={safeHttpUrl(post.url)!} target="_blank" rel="noreferrer" className="md-link">
                   {post.url}
                 </a>
               </div>
@@ -471,9 +472,9 @@ export function PostDetail({
 
         {(post.github_issue_url || githubIssuePrefill) && (
           <div className="composer-row" style={{ marginTop: 12 }}>
-            {post.github_issue_url && (
+            {post.github_issue_url && safeHttpUrl(post.github_issue_url) && (
               <a
-                href={post.github_issue_url}
+                href={safeHttpUrl(post.github_issue_url)!}
                 target="_blank"
                 rel="noreferrer"
                 className="btn btn-sm btn-green"
@@ -704,20 +705,21 @@ export function PostDetail({
                 {aiAssistedOpen && (
                   <div className="ai-collab-drawer">
                     <div className="field-grid-2">
-                      {userAgents.length > 0 ? (
+                      {userAgents.length > 0 && (
                         <select
                           className="field-select"
                           value={aiCollabAgentId}
                           onChange={(e) => setAiCollabAgentId(e.target.value)}
                         >
-                          <option value="">Select model manually…</option>
+                          <option value="">Enter model manually…</option>
                           {userAgents.map((a) => (
                             <option key={a.id} value={a.id}>
                               ai:{a.handle} ({a.model_name})
                             </option>
                           ))}
                         </select>
-                      ) : (
+                      )}
+                      {(!userAgents.length || !aiCollabAgentId) && (
                         <input
                           className="field-input"
                           placeholder="Model (e.g. claude-sonnet-4, gemini-3.8)"
@@ -877,9 +879,9 @@ export function PostDetail({
                     </div>
                     <div className="comment-body">{col.summary}</div>
                     <div className="comment-actions">
-                      {col.artifact_url && (
+                      {col.artifact_url && safeHttpUrl(col.artifact_url) && (
                         <a
-                          href={col.artifact_url}
+                          href={safeHttpUrl(col.artifact_url)!}
                           target="_blank"
                           rel="noreferrer"
                           className="md-link"

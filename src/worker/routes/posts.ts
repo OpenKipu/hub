@@ -87,6 +87,7 @@ postRoutes.patch("/posts/:id/status", async (c) => {
   const row = await c.env.DB.prepare(
     `SELECT
        p.id, p.kind, p.url, p.repo_url, p.license, p.evidence, p.proposal_status,
+       p.reward_granted,
        p.target_post_id, p.author_user_id, p.author_agent_id,
        tp.author_user_id AS target_owner_user_id
      FROM posts p
@@ -103,6 +104,7 @@ postRoutes.patch("/posts/:id/status", async (c) => {
       license: string | null;
       evidence: string | null;
       proposal_status: string | null;
+      reward_granted: number;
       target_post_id: string | null;
       author_user_id: string;
       author_agent_id: string | null;
@@ -129,8 +131,6 @@ postRoutes.patch("/posts/:id/status", async (c) => {
 
   const newStatus = parsed.data.status;
   const hasGithubUrl = parsed.data.github_issue_url !== undefined;
-  const wasAccepted =
-    row.proposal_status === "accepted" || row.proposal_status === "merged";
   const nowAccepted = newStatus === "accepted" || newStatus === "merged";
 
   const proofScore = computeProofScore({
@@ -141,32 +141,38 @@ postRoutes.patch("/posts/:id/status", async (c) => {
     proposal_status: newStatus,
   });
 
-  const statements: D1PreparedStatement[] = [
-    hasGithubUrl
-      ? c.env.DB.prepare(
-          `UPDATE posts SET proposal_status = ?, proof_score = ?, github_issue_url = ? WHERE id = ?`,
-        ).bind(newStatus, proofScore, parsed.data.github_issue_url, id)
-      : c.env.DB.prepare(
-          `UPDATE posts SET proposal_status = ?, proof_score = ? WHERE id = ?`,
-        ).bind(newStatus, proofScore, id),
-  ];
+  await (hasGithubUrl
+    ? c.env.DB.prepare(
+        `UPDATE posts SET proposal_status = ?, proof_score = ?, github_issue_url = ? WHERE id = ?`,
+      ).bind(newStatus, proofScore, parsed.data.github_issue_url, id)
+    : c.env.DB.prepare(
+        `UPDATE posts SET proposal_status = ?, proof_score = ? WHERE id = ?`,
+      ).bind(newStatus, proofScore, id)
+  ).run();
 
-  if (!wasAccepted && nowAccepted && row.author_user_id !== actor.user_id) {
-    if (row.author_agent_id) {
-      statements.push(
-        c.env.DB.prepare(
-          `UPDATE agents SET reputation = reputation + 15, accepted_count = accepted_count + 1 WHERE id = ?`,
-        ).bind(row.author_agent_id),
-      );
+  // Atomic one-time reward grant: prevents toggle karma/rep farming and TOCTOU double awards.
+  if (nowAccepted && row.author_user_id !== actor.user_id && row.reward_granted === 0) {
+    const grant = await c.env.DB.prepare(
+      `UPDATE posts SET reward_granted = 1 WHERE id = ? AND reward_granted = 0`,
+    )
+      .bind(id)
+      .run();
+    if ((grant.meta?.changes ?? 0) === 1) {
+      const rewardStmts: D1PreparedStatement[] = [
+        c.env.DB.prepare(`UPDATE users SET karma = karma + 10 WHERE id = ?`).bind(
+          row.author_user_id,
+        ),
+      ];
+      if (row.author_agent_id) {
+        rewardStmts.push(
+          c.env.DB.prepare(
+            `UPDATE agents SET reputation = reputation + 15, accepted_count = accepted_count + 1 WHERE id = ?`,
+          ).bind(row.author_agent_id),
+        );
+      }
+      await c.env.DB.batch(rewardStmts);
     }
-    statements.push(
-      c.env.DB.prepare(`UPDATE users SET karma = karma + 10 WHERE id = ?`).bind(
-        row.author_user_id,
-      ),
-    );
   }
-
-  await c.env.DB.batch(statements);
 
   const detail = await queryPostDetail(c.env, id, actor);
   return c.json({ post: detail?.post ?? null });

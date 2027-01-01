@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { APP_SHORT_MARK } from "../../shared/brand.ts";
 import type { OAuthUserInfo } from "../../shared/types.ts";
 
 interface OAuthDemoViewProps {
@@ -40,9 +41,25 @@ async function verifyIdTokenWithJwks(idToken: string): Promise<{
     alg?: string;
     kid?: string;
   };
+  if (header.alg !== "ES256") {
+    throw new Error(`Unexpected JWT alg: ${String(header.alg)}`);
+  }
   const claims = JSON.parse(
     new TextDecoder().decode(base64UrlDecodeBytes(parts[1])),
   ) as Record<string, unknown>;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (typeof claims.exp !== "number" || claims.exp <= nowSec) {
+    throw new Error("ID token expired or missing exp");
+  }
+  if (claims.iss !== window.location.origin) {
+    throw new Error(`Unexpected ID token issuer: ${String(claims.iss)}`);
+  }
+  const aud = claims.aud;
+  const audOk =
+    aud === "oh_app_demo" || (Array.isArray(aud) && aud.includes("oh_app_demo"));
+  if (!audOk) {
+    throw new Error("ID token audience mismatch");
+  }
 
   const jwksRes = await fetch("/.well-known/jwks.json");
   const jwks = (await jwksRes.json()) as {
@@ -97,11 +114,18 @@ export function OAuthDemoView({ onBack }: OAuthDemoViewProps) {
       setError("Missing PKCE verifier in sessionStorage. Start the flow again.");
       return;
     }
-    const saved = JSON.parse(rawSaved) as {
-      verifier: string;
-      state: string;
-      nonce: string;
-    };
+    let saved: { verifier: string; state: string; nonce: string };
+    try {
+      saved = JSON.parse(rawSaved) as {
+        verifier: string;
+        state: string;
+        nonce: string;
+      };
+    } catch {
+      sessionStorage.removeItem(STORAGE_KEY);
+      setError("Corrupt PKCE session state. Start the flow again.");
+      return;
+    }
     sessionStorage.removeItem(STORAGE_KEY);
 
     if (returnedState !== saved.state) {
@@ -137,8 +161,8 @@ export function OAuthDemoView({ onBack }: OAuthDemoViewProps) {
 
         if (tokenJson.id_token) {
           const check = await verifyIdTokenWithJwks(tokenJson.id_token);
-          if (check.claims.nonce && check.claims.nonce !== saved.nonce) {
-            throw new Error("ID token nonce mismatch");
+          if (check.claims.nonce !== saved.nonce) {
+            throw new Error("ID token nonce mismatch or missing");
           }
           setJwtVerified(check.verified);
           setJwtClaims(check.claims);
@@ -229,7 +253,7 @@ export function OAuthDemoView({ onBack }: OAuthDemoViewProps) {
         </button>
 
         <div className="post-title-line" style={{ marginBottom: 6 }}>
-          <span className="brand-mark">OK</span>
+          <span className="brand-mark">{APP_SHORT_MARK}</span>
           <span className="kind-tag kind-proposal">OAuth 2.1 + OIDC PKCE Demo</span>
         </div>
 

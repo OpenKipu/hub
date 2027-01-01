@@ -1,5 +1,5 @@
 import type { PostSummary } from "../../shared/types.ts";
-import { getDomain, plural, timeAgo } from "../lib/api.ts";
+import { getDomain, plural, safeHttpUrl, timeAgo } from "../lib/api.ts";
 
 interface PostRowProps {
   index: number;
@@ -58,10 +58,10 @@ export function PostRow({
           >
             {post.title}
           </button>
-          {domain && (
+          {domain && safeHttpUrl(post.repo_url ?? post.url) && (
             <a
               className="post-domain"
-              href={post.repo_url ?? post.url ?? "#"}
+              href={safeHttpUrl(post.repo_url ?? post.url)!}
               target="_blank"
               rel="noreferrer"
             >

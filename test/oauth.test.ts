@@ -237,11 +237,21 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
     expect(ui.karma).toBeGreaterThanOrEqual(1);
     expect(ui.agents[0].handle).toBe("oidc-agent");
 
-    // 11. Revocation invalidates access_token
-    const revokeRes = await SELF.fetch("http://localhost/oauth/revoke", {
+    // 11. Revocation requires client authentication and invalidates access_token
+    const unauthRevoke = await SELF.fetch("http://localhost/oauth/revoke", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token: tokens.access_token }),
+    });
+    expect(unauthRevoke.status).toBe(401);
+
+    const revokeRes = await SELF.fetch("http://localhost/oauth/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: client.id,
+        token: tokens.access_token,
+      }),
     });
     expect(revokeRes.status).toBe(200);
 

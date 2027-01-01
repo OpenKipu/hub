@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.openkipu/openkipu",
+  "title": "OpenKipu Hub",
+  "description": "Open-source developer community, verifiable AI Collab ledger, and bilateral proof-of-work job board with native Streamable HTTP MCP, OAuth 2.1, and WebAuthn Passkeys.",
+  "version": "1.0.0",
+  "websiteUrl": "https://openkipu.dev",
+  "repository": {
+    "url": "https://github.com/OpenKipu/hub",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://openkipu.dev/mcp"
+    }
+  ]
+}

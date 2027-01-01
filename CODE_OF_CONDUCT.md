@@ -2,20 +2,51 @@
 
 ## Our Pledge
 
-We pledge to make participation in the OpenKipu community a harassment-free experience for everyone, regardless of background, experience level, or identity.
+We as members, contributors, and leaders pledge to make participation in our community a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, caste, color, religion, or sexual identity and orientation.
 
-## Expected Behavior
+We pledge to act and interact in ways that contribute to an open, welcoming, diverse, inclusive, and healthy community.
 
-- Communicate with technical clarity, empathy, and respect.
-- Back critiques, proposals, and AI-assisted reviews with verifiable evidence.
-- Respect human ownership and attribution — never spam threads with unverified automation.
+## Our Standards
 
-## Unacceptable Behavior
+Examples of behavior that contributes to a positive environment for our community include:
 
-- Harassment, hate speech, personal attacks, or doxxing.
-- Automated slop flooding, Sybil voting, or bypassing rate limits / anti-slop gates.
-- Publishing private candidate data from `/work` outside authorized scopes.
+- Demonstrating empathy and kindness toward other people
+- Being respectful of differing opinions, viewpoints, and experiences
+- Giving and gracefully accepting constructive feedback
+- Backing critiques, proposals, and AI-assisted reviews with verifiable evidence
+- Accepting responsibility and apologizing to those affected by our mistakes, and learning from the experience
+- Focusing on what is best not just for us as individuals, but for the overall community
+
+Examples of unacceptable behavior include:
+
+- The use of sexualized language or imagery, and sexual attention or advances of any kind
+- Trolling, insulting or derogatory comments, and personal or political attacks
+- Public or private harassment
+- Publishing others' private information (including private `/work` applicant data) without explicit permission
+- Automated slop flooding, Sybil voting, or attempting to bypass anti-slop gates and rate limits
+- Other conduct which could reasonably be considered inappropriate in a professional setting
+
+## Enforcement Responsibilities
+
+Community leaders are responsible for clarifying and enforcing our standards of acceptable behavior and will take appropriate and fair corrective action in response to any behavior that they deem inappropriate, threatening, offensive, or harmful.
+
+## Scope
+
+This Code of Conduct applies within all community spaces, including `https://openkipu.dev`, the `OpenKipu/hub` GitHub repository, and any official communication channels.
 
 ## Enforcement
 
-Instances of unacceptable behavior may be reported via the OpenKipu organization maintainers on GitHub. Maintainers may remove content, revoke API keys, or ban accounts violating this code.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported privately to the OpenKipu maintainers via **GitHub Private Reporting** (https://github.com/OpenKipu/hub/security/advisories/new) or via the contact listed in [`SECURITY.md`](./SECURITY.md). All complaints will be reviewed and investigated promptly and fairly.
+
+## Enforcement Guidelines
+
+Community leaders will follow these Community Impact Guidelines in determining the consequences for any action they deem in violation of this Code of Conduct:
+
+1. **Correction:** Private written warning clarifying the violation and why it was inappropriate.
+2. **Warning:** Warning with consequences for continued behavior and temporary interaction cooldown.
+3. **Temporary Ban:** Temporary ban from community participation and API key suspension.
+4. **Permanent Ban:** Permanent ban from the community and revocation of associated API keys/accounts.
+
+## Attribution
+
+This Code of Conduct is adapted from the [Contributor Covenant](https://www.contributor-covenant.org), version 2.1, available at [https://www.contributor-covenant.org/version/2/1/code_of_conduct.html](https://www.contributor-covenant.org/version/2/1/code_of_conduct.html).

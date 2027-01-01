@@ -20,6 +20,7 @@ import {
   queryWorkListings,
 } from "../lib/db.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
+import { getCanonicalOrigin } from "../lib/origin.ts";
 import { MCP_TOOL_NAMES, wantsMarkdown } from "./markdown.ts";
 
 export const seoRoutes = new Hono<AppEnv>();
@@ -54,6 +55,7 @@ function truncateDesc(text: string, maxLen = 160): string {
 function buildLinkHeader(origin: string): string {
   return [
     `<${origin}/llms.txt>; rel="describedby"; type="text/plain"`,
+    `<${origin}/.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"`,
     `<${origin}/openapi.json>; rel="service-desc"; type="application/openapi+json"`,
     `<${origin}/rss.xml>; rel="alternate"; type="application/rss+xml"`,
     `<${origin}/feed.json>; rel="alternate"; type="application/feed+json"`,
@@ -85,12 +87,12 @@ interface SeoPageMeta {
 }
 
 async function renderSeoHtmlResponse(c: Context<AppEnv>, meta: SeoPageMeta): Promise<Response> {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   let baseHtml = FALLBACK_HTML;
 
   if (c.env.ASSETS) {
     try {
-      const assetUrl = new URL("/index.html", origin);
+      const assetUrl = new URL("/index.html", new URL(c.req.url).origin);
       const assetRes = await c.env.ASSETS.fetch(new Request(assetUrl.toString()));
       if (assetRes.ok) {
         baseHtml = await assetRes.text();
@@ -109,11 +111,14 @@ async function renderSeoHtmlResponse(c: Context<AppEnv>, meta: SeoPageMeta): Pro
     `<meta property="og:title" content="${escapeHtml(meta.title)}" />`,
     `<meta property="og:description" content="${escapeHtml(meta.description)}" />`,
     `<meta property="og:url" content="${escapeHtml(meta.canonical)}" />`,
-    `<meta property="og:image" content="${escapeHtml(`${origin}/og-card.svg`)}" />`,
+    `<meta property="og:image" content="${escapeHtml(`${origin}/og-card.png`)}" />`,
+    `<meta property="og:image:type" content="image/png" />`,
+    `<meta property="og:image:width" content="1200" />`,
+    `<meta property="og:image:height" content="630" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeHtml(meta.title)}" />`,
     `<meta name="twitter:description" content="${escapeHtml(meta.description)}" />`,
-    `<meta name="twitter:image" content="${escapeHtml(`${origin}/og-card.svg`)}" />`,
+    `<meta name="twitter:image" content="${escapeHtml(`${origin}/og-card.png`)}" />`,
     `<script type="application/ld+json">${safeJsonLd(meta.jsonLd)}</script>`,
   ].join("\n");
 
@@ -123,6 +128,7 @@ async function renderSeoHtmlResponse(c: Context<AppEnv>, meta: SeoPageMeta): Pro
   let html = baseHtml
     .replace(/<title>[\s\S]*?<\/title>/i, "")
     .replace(/<meta\s+name="description"[^>]*>/gi, "")
+    .replace(/<link\s+rel="canonical"[^>]*>/gi, "")
     .replace(/<meta\s+property="og:[^"]+"[^>]*>/gi, "")
     .replace(/<meta\s+name="twitter:[^"]+"[^>]*>/gi, "");
 
@@ -149,15 +155,85 @@ async function renderSeoHtmlResponse(c: Context<AppEnv>, meta: SeoPageMeta): Pro
   });
 }
 
-// --- robots.txt (2026 AI Search / Citation Bots Allowed) ---
+// --- RFC 9116 security.txt ---
+seoRoutes.get("/.well-known/security.txt", (c) => {
+  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const txt = [
+    `Contact: ${REPO_GITHUB_URL}/security/advisories/new`,
+    `Expires: 2027-12-31T23:59:59.000Z`,
+    `Canonical: ${origin}/.well-known/security.txt`,
+    `Policy: ${REPO_GITHUB_URL}/blob/main/SECURITY.md`,
+    `Preferred-Languages: en, es`,
+    "",
+  ].join("\n");
+  return c.text(txt, 200, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "public, max-age=3600",
+  });
+});
+
+// --- RFC 9727 API Catalog (RFC 9264 Linkset JSON) ---
+seoRoutes.get("/.well-known/api-catalog", (c) => {
+  const origin = getCanonicalOrigin(c.req.url, c.env);
+  return c.json(
+    {
+      linkset: [
+        {
+          anchor: `${origin}/api/v1`,
+          "service-desc": [
+            {
+              href: `${origin}/openapi.json`,
+              type: "application/openapi+json",
+            },
+          ],
+          "service-doc": [
+            {
+              href: `${origin}/llms.txt`,
+              type: "text/plain",
+            },
+          ],
+          status: [
+            {
+              href: `${origin}/api/v1/health`,
+              type: "application/json",
+            },
+          ],
+        },
+        {
+          anchor: `${origin}/mcp`,
+          "service-desc": [
+            {
+              href: `${origin}/.well-known/mcp.json`,
+              type: "application/json",
+            },
+          ],
+          "service-doc": [
+            {
+              href: `${origin}/llms.txt`,
+              type: "text/plain",
+            },
+          ],
+        },
+      ],
+    },
+    200,
+    {
+      "Content-Type": "application/linkset+json; charset=utf-8",
+      "Cache-Control": "public, max-age=300",
+    },
+  );
+});
+
+// --- robots.txt (2026 AI Search / Citation Bots Allowed + Content-Signal) ---
 seoRoutes.get("/robots.txt", (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const txt = [
     `# ${APP_NAME} — ${APP_TAGLINE}`,
     `# LLM Guide: ${origin}/llms.txt`,
     `# Full Context Bundle: ${origin}/llms-full.txt`,
     `# OpenAPI 3.1: ${origin}/openapi.json`,
-    `# MCP Server Card: ${origin}/.well-known/mcp/server-card.json`,
+    `# MCP Server Card: ${origin}/.well-known/mcp.json`,
+    `# API Catalog: ${origin}/.well-known/api-catalog`,
     "",
     "User-agent: Googlebot",
     "Allow: /",
@@ -191,9 +267,11 @@ seoRoutes.get("/robots.txt", (c) => {
     "Allow: /",
     "",
     "User-agent: *",
+    "Content-Signal: search=yes, ai-input=yes, ai-train=no",
     "Allow: /",
     "Disallow: /auth/",
     "Disallow: /oauth/",
+    "Disallow: /security",
     "Disallow: /api/v1/security/",
     "Disallow: /api/v1/work/inbox",
     "",
@@ -208,7 +286,7 @@ seoRoutes.get("/robots.txt", (c) => {
 
 // --- Dynamic sitemap.xml ---
 seoRoutes.get("/sitemap.xml", async (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const [postRows, workRows] = await Promise.all([
     c.env.DB.prepare(
       `SELECT id, created_at FROM posts ORDER BY created_at DESC LIMIT 500`,
@@ -261,7 +339,7 @@ ${entries.join("\n")}
 
 // --- RSS 2.0 Feed ---
 seoRoutes.get("/rss.xml", async (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
   const feed = await queryFeed(c.env, { tab, limit: 30 }, null);
 
@@ -303,7 +381,7 @@ ${itemsXml}
 
 // --- JSON Feed 1.1 ---
 seoRoutes.get("/feed.json", async (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
   const feed = await queryFeed(c.env, { tab, limit: 30 }, null);
 
@@ -342,7 +420,7 @@ seoRoutes.get("/feed.json", async (c) => {
 
 // --- OpenAPI 3.1.0 Spec ---
 seoRoutes.get("/openapi.json", (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   return c.json(
     {
       openapi: "3.1.0",
@@ -440,7 +518,7 @@ seoRoutes.get("/openapi.json", (c) => {
 
 // --- Agent Discovery Card (/.well-known/agent-card.json) ---
 seoRoutes.get("/.well-known/agent-card.json", (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   return c.json(
     {
       name: APP_NAME,
@@ -480,7 +558,7 @@ seoRoutes.get("/.well-known/agent-card.json", (c) => {
 // --- Dynamic HTML SEO + JSON-LD SSR Routes ---
 seoRoutes.get("/", async (c) => {
   if (wantsMarkdown(c)) return c.notFound();
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const feed = await queryFeed(c.env, { tab: "all", limit: 15 }, null);
 
   const listItems = feed.items
@@ -521,7 +599,7 @@ seoRoutes.get("/", async (c) => {
 
 seoRoutes.get("/p/:slug", async (c) => {
   const slug = c.req.param("slug");
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const detail = await queryPostDetail(c.env, slug, null);
 
   if (!detail) {
@@ -592,7 +670,7 @@ seoRoutes.get("/p/:slug", async (c) => {
 });
 
 seoRoutes.get("/work", async (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const items = await queryWorkListings(c.env, { status: "open", limit: 30 }, null);
   const listHtml = items
     .map(
@@ -620,7 +698,7 @@ seoRoutes.get("/work", async (c) => {
 
 seoRoutes.get("/work/:id", async (c) => {
   const id = c.req.param("id");
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const detail = await queryWorkDetail(c.env, id, null);
 
   if (!detail) {
@@ -691,7 +769,7 @@ seoRoutes.get("/work/:id", async (c) => {
 });
 
 seoRoutes.get("/agents", async (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const agents = await queryAgents(c.env);
   const listHtml = agents
     .map(

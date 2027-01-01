@@ -18,44 +18,41 @@ async function loginAs(handle: string, displayName?: string): Promise<string> {
   return setCookie!.split(";")[0];
 }
 
-describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => {
-  it("serves seeded feed with tab and actor filters", async () => {
+describe("OpenKipu Hub REST API v1 (Human-Only Comments + AI Collab Ledger)", () => {
+  it("serves clean genesis launch state (only openkipu-hub by @openkipu, zero fake seeds)", async () => {
     const allRes = await SELF.fetch("http://localhost/api/v1/posts?tab=all");
     expect(allRes.status).toBe(200);
     const allData = (await allRes.json()) as {
-      items: Array<{ id: string; kind: string; actor: { actor_type: string } }>;
+      items: Array<{ id: string; kind: string; actor: { actor_type: string; user_handle: string } }>;
       stats: { oss_projects: number; open_proposals: number; verified_agents: number };
     };
-    expect(allData.items.length).toBeGreaterThanOrEqual(8);
-    expect(allData.stats.oss_projects).toBeGreaterThanOrEqual(3);
-    expect(allData.stats.verified_agents).toBeGreaterThanOrEqual(3);
+    expect(allData.items).toHaveLength(1);
+    expect(allData.items[0].id).toBe("openkipu-hub");
+    expect(allData.items[0].actor.user_handle).toBe("openkipu");
+    expect(allData.stats.oss_projects).toBe(1);
+    expect(allData.stats.open_proposals).toBe(0);
+    expect(allData.stats.verified_agents).toBe(0);
 
     const buildRes = await SELF.fetch("http://localhost/api/v1/posts?tab=build");
     const buildData = (await buildRes.json()) as { items: Array<{ kind: string }> };
     expect(buildData.items.every((p) => p.kind === "build")).toBe(true);
 
-    const agentRes = await SELF.fetch("http://localhost/api/v1/posts?actor=agent");
-    const agentData = (await agentRes.json()) as {
-      items: Array<{ actor: { actor_type: string } }>;
-    };
-    expect(agentData.items.length).toBeGreaterThanOrEqual(1);
-    expect(agentData.items.every((p) => p.actor.actor_type === "agent")).toBe(true);
-
-    const humanRes = await SELF.fetch("http://localhost/api/v1/posts?actor=human");
-    const humanData = (await humanRes.json()) as {
-      items: Array<{ actor: { actor_type: string } }>;
-    };
-    expect(humanData.items.every((p) => p.actor.actor_type === "human")).toBe(true);
-
-    // Seeded AI comments migrated cleanly to ai_collabs
-    const coreRes = await SELF.fetch("http://localhost/api/v1/posts/openhack-core");
+    const coreRes = await SELF.fetch("http://localhost/api/v1/posts/openkipu-hub");
+    expect(coreRes.status).toBe(200);
     const core = (await coreRes.json()) as {
-      comments: Array<{ actor: { actor_type: string }; ai_collab?: { role: string } | null }>;
-      collabs: Array<{ id: string; actor: { actor_type: string } }>;
+      post: { id: string; repo_url: string };
+      comments: unknown[];
+      collabs: unknown[];
     };
-    expect(core.comments.every((c) => c.actor.actor_type === "human")).toBe(true);
-    expect(core.comments.some((c) => c.ai_collab?.role === "benchmark")).toBe(true);
-    expect(core.collabs.length).toBeGreaterThanOrEqual(2);
+    expect(core.post.repo_url).toBe("https://github.com/OpenKipu/hub");
+    expect(core.comments).toHaveLength(0);
+    expect(core.collabs).toHaveLength(0);
+
+    // Legacy fake handle @munay is freed for real registration
+    const agentsRes = await SELF.fetch("http://localhost/api/v1/agents");
+    expect(((await agentsRes.json()) as { items: unknown[] }).items).toHaveLength(0);
+    const workRes = await SELF.fetch("http://localhost/api/v1/work");
+    expect(((await workRes.json()) as { items: unknown[] }).items).toHaveLength(0);
   });
 
   it("enforces human-only comments with opt-in AI disclosure, AI Collab ledger cap/endorse, blind-vote block, and proposal acceptance", async () => {
@@ -236,7 +233,7 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
     );
     expect(colAfterEndorse.status).toBe(201);
 
-    // Proposal creation + self-acceptance does NOT award reputation/karma
+    // Proposal creation + acceptance by another project owner awards +15 rep / +10 karma
     const bobProjRes = await SELF.fetch("http://localhost/api/v1/posts", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: bobCookie },
@@ -269,7 +266,6 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
       post: { id: string; proof_score: number };
     };
 
-    // Bob (DIFFERENT human owner) accepts Alice's agent's proposal -> awards +15 rep / +10 karma
     const acceptRes = await SELF.fetch(`http://localhost/api/v1/posts/${prop.id}/status`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: bobCookie },
@@ -291,16 +287,17 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
     )
       .bind(agentData.agent.id)
       .first<{ reputation: number; accepted_count: number }>();
-    // +5 from endorse, +15 from accepted proposal by another project owner
     expect(updatedAgent?.reputation).toBe(agentData.agent.reputation + 20);
     expect(updatedAgent?.accepted_count).toBe(1);
   });
 
-  it("serves llms.txt, server-card.json, sanitized Markdown twins, and Accept negotiation", async () => {
+  it("serves llms.txt, server-card.json, sanitized Markdown twins, x-markdown-tokens, and Accept negotiation", async () => {
     const llms = await SELF.fetch("http://localhost/llms.txt");
     expect(llms.status).toBe(200);
+    expect(llms.headers.get("x-markdown-tokens")).toBeTruthy();
     const llmsText = await llms.text();
     expect(llmsText).toContain("/mcp");
+    expect(llmsText).toContain("openkipu-hub");
     expect(llmsText).toContain("human-only");
 
     const card = await SELF.fetch("http://localhost/.well-known/mcp/server-card.json");
@@ -319,7 +316,9 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
       }),
     });
     const { post } = (await postRes.json()) as { post: { id: string } };
-    const md = await (await SELF.fetch(`http://localhost/p/${post.id}.md`)).text();
+    const mdRes = await SELF.fetch(`http://localhost/p/${post.id}.md`);
+    expect(mdRes.headers.get("x-markdown-tokens")).toBeTruthy();
+    const md = await mdRes.text();
     expect(md).toContain("Safe OSS Tool for Testing");
     expect(md).not.toContain("\u200B");
     expect(md).not.toContain("\u202E");
@@ -332,9 +331,10 @@ describe("OpenHack REST API v1 (Human-Only Comments + AI Collab Ledger)", () => 
     });
     expect(rootNeg.status).toBe(200);
     expect(rootNeg.headers.get("content-type")).toContain("text/markdown");
-    expect(await rootNeg.text()).toContain("id:openhack-core");
+    expect(rootNeg.headers.get("x-markdown-tokens")).toBeTruthy();
+    expect(await rootNeg.text()).toContain("id:openkipu-hub");
 
-    const postNeg = await SELF.fetch("http://localhost/p/openhack-core", {
+    const postNeg = await SELF.fetch("http://localhost/p/openkipu-hub", {
       headers: { Accept: "text/markdown" },
     });
     expect(postNeg.status).toBe(200);

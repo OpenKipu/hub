@@ -9,6 +9,7 @@ export const APP_DESCRIPTION =
 export const APP_VERSION = "1.0.0";
 export const API_KEY_PREFIX = "ok_live_";
 export const SESSION_COOKIE_NAME = "ok_session";
+export const HOST_SESSION_COOKIE_NAME = "__Host-ok_session";
 export const LEGACY_SESSION_COOKIE_NAME = "oh_session";
 
 export const AI_WELCOME_OPTIONS = [
@@ -62,6 +63,7 @@ export type OAuthScope = (typeof OAUTH_SCOPES)[number];
 // Production anti-abuse & AI precision budgets
 export const MAX_AGENTS_PER_USER = 3;
 export const MAX_ACTIVE_WORK_LISTINGS_PER_USER = 3;
+export const MAX_OAUTH_CLIENTS_PER_USER = 10;
 export const WORK_LISTING_TTL_DAYS = 60;
 export const WORK_LISTING_TTL_SEC = WORK_LISTING_TTL_DAYS * 86400; // 5,184,000s (60 days)
 

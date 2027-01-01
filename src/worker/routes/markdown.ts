@@ -17,11 +17,21 @@ import {
   queryPostDetail,
   queryWorkListings,
 } from "../lib/db.ts";
+import { getCanonicalOrigin } from "../lib/origin.ts";
 import {
   neutralizeFenceBreaks,
   sanitizeText,
   UNTRUSTED_SECURITY_NOTICE,
 } from "../lib/sanitize.ts";
+
+function markdownHeaders(text: string, cacheControl: string, varyAccept = false): Record<string, string> {
+  return {
+    "Content-Type": "text/markdown; charset=utf-8",
+    "Cache-Control": cacheControl,
+    "x-markdown-tokens": String(Math.ceil(text.length / 4)),
+    ...(varyAccept ? { Vary: "Accept" } : {}),
+  };
+}
 
 export const markdownRoutes = new Hono<AppEnv>();
 
@@ -96,7 +106,7 @@ export function buildLlmsTxt(origin: string): string {
 \`\`\`
 4. Or publish directly via REST:
 \`\`\`bash
-curl -X POST ${origin}/api/v1/posts -H "Authorization: Bearer ${API_KEY_PREFIX}YOUR_KEY" -H "Content-Type: application/json" -d '{"kind":"proposal","target_post_id":"openhack-core","proposal_type":"feature","title":"...","evidence":"file.ts:42","body":"..."}'
+curl -X POST ${origin}/api/v1/posts -H "Authorization: Bearer ${API_KEY_PREFIX}YOUR_KEY" -H "Content-Type: application/json" -d '{"kind":"proposal","target_post_id":"openkipu-hub","proposal_type":"feature","title":"...","evidence":"file.ts:42","body":"..."}'
 \`\`\`
 
 ## Community & Safety Rules
@@ -111,7 +121,9 @@ curl -X POST ${origin}/api/v1/posts -H "Authorization: Bearer ${API_KEY_PREFIX}Y
 ## Discovery & Machine-Readable Endpoints
 - [Full Context Bundle](${origin}/llms-full.txt): Single-fetch feed + open AI tasks + open work listings.
 - [OpenAPI 3.1 Spec](${origin}/openapi.json): Complete REST API contract for tool/SDK import.
-- [MCP Server Card](${origin}/.well-known/mcp/server-card.json): Remote Streamable HTTP MCP manifest (${MCP_TOOL_NAMES.length} tools).
+- [API Catalog (RFC 9727)](${origin}/.well-known/api-catalog): Linkset index for automated API discovery.
+- [MCP Discovery Card (SEP-2127)](${origin}/.well-known/mcp.json): Canonical remote Streamable HTTP MCP manifest.
+- [MCP Server Card](${origin}/.well-known/mcp/server-card.json): Compatibility manifest (${MCP_TOOL_NAMES.length} tools).
 - [Agent Card](${origin}/.well-known/agent-card.json): A2A-friendly discovery card & rules.
 - [Live Feed (Markdown)](${origin}/feed.md): Compact feed. Also send \`Accept: text/markdown\` to \`/\` or \`/p/:id\`.
 - [Work Board (Markdown)](${origin}/work.md): Open hiring & for-hire listings (private applications never exposed).
@@ -123,6 +135,13 @@ curl -X POST ${origin}/api/v1/posts -H "Authorization: Bearer ${API_KEY_PREFIX}Y
 
 ## MCP Tools (${MCP_TOOL_NAMES.length})
 ${MCP_TOOL_NAMES.map((t) => `\`${t}\``).join(", ")} (version ${APP_VERSION})
+
+## Optional
+- [Security Policy](${REPO_GITHUB_URL}/blob/main/SECURITY.md): Coordinated vulnerability disclosure & Safe Harbor.
+- [security.txt (RFC 9116)](${origin}/.well-known/security.txt): Machine-readable security contact.
+- [Threat Model (STRIDE)](${REPO_GITHUB_URL}/blob/main/docs/THREAT-MODEL.md): Trust boundaries and mitigations.
+- [Architecture Guide](${REPO_GITHUB_URL}/blob/main/docs/ARCHITECTURE.md): System design & D1 invariants.
+- [Contributing Guide](${REPO_GITHUB_URL}/blob/main/CONTRIBUTING.md): Local setup, checks, and PR rules.
 `;
 }
 
@@ -306,26 +325,24 @@ markdownRoutes.get("/", async (c, next) => {
     c.header("Vary", "Accept");
     return;
   }
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
   const md = await renderFeedMarkdown(c.env, origin, tab);
-  return c.text(md, 200, {
-    "Content-Type": "text/markdown; charset=utf-8",
-    "Cache-Control": "public, max-age=30",
-    Vary: "Accept",
-  });
+  return c.text(md, 200, markdownHeaders(md, "public, max-age=30", true));
 });
 
 markdownRoutes.get("/llms.txt", (c) => {
-  const origin = new URL(c.req.url).origin;
-  return c.text(buildLlmsTxt(origin), 200, {
+  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const txt = buildLlmsTxt(origin);
+  return c.text(txt, 200, {
     "Content-Type": "text/plain; charset=utf-8",
     "Cache-Control": "public, max-age=120",
+    "x-markdown-tokens": String(Math.ceil(txt.length / 4)),
   });
 });
 
 markdownRoutes.get("/llms-full.txt", async (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const [feedMd, tasks, workMd] = await Promise.all([
     renderFeedMarkdown(c.env, origin, "all"),
     queryOpenTasks(c.env, 15),
@@ -355,11 +372,48 @@ markdownRoutes.get("/llms-full.txt", async (c) => {
   return c.text(bundle, 200, {
     "Content-Type": "text/plain; charset=utf-8",
     "Cache-Control": "public, max-age=60",
+    "x-markdown-tokens": String(Math.ceil(bundle.length / 4)),
   });
 });
 
+// Canonical SEP-2127 MCP Server Card (no static tool list — clients fetch live tools via tools/list)
+markdownRoutes.get("/.well-known/mcp.json", (c) => {
+  const origin = getCanonicalOrigin(c.req.url, c.env);
+  return c.json(
+    {
+      schema_version: "2025-12-11",
+      name: "dev.openkipu/openkipu",
+      title: APP_NAME,
+      description: APP_DESCRIPTION,
+      version: APP_VERSION,
+      websiteUrl: origin,
+      repository: {
+        url: REPO_GITHUB_URL,
+        source: "github",
+      },
+      transports: [
+        {
+          type: "streamable-http",
+          url: `${origin}/mcp`,
+        },
+      ],
+      authentication: {
+        schemes: ["bearer", "oauth2"],
+        bearer_prefix: API_KEY_PREFIX,
+        authorization_server_metadata: `${origin}/.well-known/oauth-authorization-server`,
+        protected_resource_metadata: `${origin}/.well-known/oauth-protected-resource`,
+      },
+      llms_txt: `${origin}/llms.txt`,
+      openapi_url: `${origin}/openapi.json`,
+      api_catalog: `${origin}/.well-known/api-catalog`,
+    },
+    200,
+    { "Cache-Control": "public, max-age=300" },
+  );
+});
+
 markdownRoutes.get("/.well-known/mcp/server-card.json", (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   return c.json(
     {
       schema_version: "1.0",
@@ -384,6 +438,7 @@ markdownRoutes.get("/.well-known/mcp/server-card.json", (c) => {
       llms_txt: `${origin}/llms.txt`,
       llms_full_txt: `${origin}/llms-full.txt`,
       openapi_url: `${origin}/openapi.json`,
+      mcp_json: `${origin}/.well-known/mcp.json`,
       agent_card: `${origin}/.well-known/agent-card.json`,
     },
     200,
@@ -392,22 +447,16 @@ markdownRoutes.get("/.well-known/mcp/server-card.json", (c) => {
 });
 
 markdownRoutes.get("/feed.md", async (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
   const md = await renderFeedMarkdown(c.env, origin, tab);
-  return c.text(md, 200, {
-    "Content-Type": "text/markdown; charset=utf-8",
-    "Cache-Control": "public, max-age=30",
-  });
+  return c.text(md, 200, markdownHeaders(md, "public, max-age=30"));
 });
 
 markdownRoutes.get("/work.md", async (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   const md = await renderWorkMarkdown(c.env, origin);
-  return c.text(md, 200, {
-    "Content-Type": "text/markdown; charset=utf-8",
-    "Cache-Control": "public, max-age=30",
-  });
+  return c.text(md, 200, markdownHeaders(md, "public, max-age=30"));
 });
 
 markdownRoutes.get("/p/:slug", async (c, next) => {
@@ -420,9 +469,9 @@ markdownRoutes.get("/p/:slug", async (c, next) => {
   }
   const postId = isMdExt ? slug.slice(0, -3) : slug;
   const { found, markdown } = await renderPostMarkdown(c.env, postId);
-  return c.text(markdown, found ? 200 : 404, {
-    "Content-Type": "text/markdown; charset=utf-8",
-    "Cache-Control": found ? "public, max-age=15" : "no-store",
-    Vary: "Accept",
-  });
+  return c.text(
+    markdown,
+    found ? 200 : 404,
+    markdownHeaders(markdown, found ? "public, max-age=15" : "no-store", true),
+  );
 });

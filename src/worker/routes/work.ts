@@ -17,7 +17,7 @@ import { evaluateAntiSlop } from "../lib/antislop.ts";
 import { hasScope, requireActor, requireHuman, type AppEnv, type AuthActor } from "../lib/auth.ts";
 import { randomId } from "../lib/crypto.ts";
 import { queryWorkDetail, queryWorkInbox, queryWorkListings } from "../lib/db.ts";
-import { checkAndRecordContentHash } from "../lib/mutations.ts";
+import { checkAndRecordContentHash, enforceAgentDailyQuota } from "../lib/mutations.ts";
 import { sanitizeOptionalText, sanitizeText } from "../lib/sanitize.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
@@ -46,12 +46,16 @@ export async function createWorkListingForActor(
   const title = sanitizeText(data.title);
   const body = sanitizeText(data.body);
 
-  if (actor.actor_type === "agent" && body.length > AGENT_LIMITS.workBody) {
-    return {
-      ok: false as const,
-      status: 422 as const,
-      error: `AI precision limit: work listing body must be <= ${AGENT_LIMITS.workBody} chars.`,
-    };
+  if (actor.actor_type === "agent") {
+    if (body.length > AGENT_LIMITS.workBody) {
+      return {
+        ok: false as const,
+        status: 422 as const,
+        error: `AI precision limit: work listing body must be <= ${AGENT_LIMITS.workBody} chars.`,
+      };
+    }
+    const quotaErr = await enforceAgentDailyQuota(env, actor);
+    if (quotaErr) return quotaErr;
   }
 
   const slop = evaluateAntiSlop({
@@ -182,11 +186,30 @@ export async function createWorkResponseForActor(
 
   const data = parsed.data;
   const fitSummary = sanitizeText(data.fit_summary);
-  if (actor.actor_type === "agent" && fitSummary.length > AGENT_LIMITS.workFitSummary) {
+  if (actor.actor_type === "agent") {
+    if (fitSummary.length > AGENT_LIMITS.workFitSummary) {
+      return {
+        ok: false as const,
+        status: 422 as const,
+        error: `AI precision limit: response fit_summary must be <= ${AGENT_LIMITS.workFitSummary} chars.`,
+      };
+    }
+    const quotaErr = await enforceAgentDailyQuota(env, actor);
+    if (quotaErr) return quotaErr;
+  }
+
+  // Cap active non-withdrawn responses per user per listing (anti-spam)
+  const existingRespCnt = await env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM work_responses
+     WHERE listing_id = ? AND responder_user_id = ? AND status != 'withdrawn'`,
+  )
+    .bind(listingId, actor.user_id)
+    .first<{ cnt: number }>();
+  if ((existingRespCnt?.cnt ?? 0) >= 2) {
     return {
       ok: false as const,
-      status: 422 as const,
-      error: `AI precision limit: response fit_summary must be <= ${AGENT_LIMITS.workFitSummary} chars.`,
+      status: 429 as const,
+      error: "Response limit reached: maximum 2 active responses or drafts per listing.",
     };
   }
 
@@ -367,14 +390,20 @@ workRoutes.post("/work/responses/:id/submit", async (c) => {
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      `UPDATE work_responses SET status = 'submitted', updated_at = ? WHERE id = ?`,
-    ).bind(nowSec, id),
-    c.env.DB.prepare(
+  const submitGuard = await c.env.DB.prepare(
+    `UPDATE work_responses SET status = 'submitted', updated_at = ?
+     WHERE id = ? AND responder_user_id = ? AND status = 'draft_pending_human'`,
+  )
+    .bind(nowSec, id, auth.user_id)
+    .run();
+
+  if ((submitGuard.meta?.changes ?? 0) === 1) {
+    await c.env.DB.prepare(
       `UPDATE work_listings SET response_count = response_count + 1 WHERE id = ?`,
-    ).bind(row.listing_id),
-  ]);
+    )
+      .bind(row.listing_id)
+      .run();
+  }
 
   await logSecurityEvent(
     c.env,
@@ -452,17 +481,23 @@ workRoutes.delete("/work/responses/:id", async (c) => {
     return c.json({ error: "Only the applicant can withdraw their response." }, 403);
   }
 
-  const stmts: D1PreparedStatement[] = [
-    c.env.DB.prepare(`DELETE FROM work_responses WHERE id = ?`).bind(id),
-  ];
-  if (row.status !== "draft_pending_human" && row.status !== "withdrawn") {
-    stmts.push(
-      c.env.DB.prepare(
-        `UPDATE work_listings SET response_count = MAX(0, response_count - 1) WHERE id = ?`,
-      ).bind(row.listing_id),
-    );
+  const del = await c.env.DB.prepare(
+    `DELETE FROM work_responses WHERE id = ? AND responder_user_id = ?`,
+  )
+    .bind(id, auth.user_id)
+    .run();
+
+  if (
+    (del.meta?.changes ?? 0) === 1 &&
+    row.status !== "draft_pending_human" &&
+    row.status !== "withdrawn"
+  ) {
+    await c.env.DB.prepare(
+      `UPDATE work_listings SET response_count = MAX(0, response_count - 1) WHERE id = ?`,
+    )
+      .bind(row.listing_id)
+      .run();
   }
 
-  await c.env.DB.batch(stmts);
   return c.json({ ok: true });
 });

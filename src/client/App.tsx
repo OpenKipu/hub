@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { APP_NAME, APP_TAGLINE, ORG_GITHUB_URL } from "../shared/brand.ts";
+import { APP_NAME, APP_TAGLINE, REPO_GITHUB_URL } from "../shared/brand.ts";
 import type {
   ActorFilter,
   AgentProfile,
@@ -33,6 +33,14 @@ import {
 
 type AppView = "feed" | "detail" | "agents" | "work" | "oauth_authorize" | "oauth_demo" | "security";
 
+function safeDecode(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
 function parseLocation(): { view: AppView; postId: string | null } {
   const path = window.location.pathname;
   if (path === "/oauth/authorize") return { view: "oauth_authorize", postId: null };
@@ -40,11 +48,15 @@ function parseLocation(): { view: AppView; postId: string | null } {
   if (path === "/security") return { view: "security", postId: null };
   if (path === "/work") return { view: "work", postId: null };
   const workMatch = path.match(/^\/work\/([^/]+)$/);
-  if (workMatch) return { view: "work", postId: decodeURIComponent(workMatch[1]) };
+  if (workMatch) {
+    const id = safeDecode(workMatch[1]);
+    return id ? { view: "work", postId: id } : { view: "feed", postId: null };
+  }
   if (path === "/agents") return { view: "agents", postId: null };
   const match = path.match(/^\/p\/([^/]+)$/);
   if (match && !match[1].endsWith(".md")) {
-    return { view: "detail", postId: decodeURIComponent(match[1]) };
+    const id = safeDecode(match[1]);
+    return id ? { view: "detail", postId: id } : { view: "feed", postId: null };
   }
   return { view: "feed", postId: null };
 }
@@ -58,7 +70,9 @@ export default function App() {
   const [actorFilter, setActorFilter] = useState<ActorFilter>("all");
   const [sort, setSort] = useState<FeedSort>("top");
   const [tagFilter, setTagFilter] = useState<string>("");
-  const [search, setSearch] = useState<string>("");
+  const [search, setSearch] = useState<string>(
+    () => new URLSearchParams(window.location.search).get("q") ?? "",
+  );
 
   const [posts, setPosts] = useState<PostSummary[]>([]);
   const [allBuildProjects, setAllBuildProjects] = useState<PostSummary[]>([]);
@@ -83,7 +97,7 @@ export default function App() {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [keyboardActive, setKeyboardActive] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(() => {
-    const saved = localStorage.getItem("ok_theme") ?? localStorage.getItem("oh_theme");
+    const saved = localStorage.getItem("ok_theme");
     return saved === "light" ? "light" : "dark";
   });
 
@@ -234,6 +248,13 @@ export default function App() {
       const isTyping =
         tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 
+      if (isTyping) {
+        if (e.key === "Escape") {
+          (e.target as HTMLElement | null)?.blur();
+        }
+        return;
+      }
+
       if (e.key === "Escape") {
         if (showSubmit) setShowSubmit(false);
         else if (showApiConsole) setShowApiConsole(false);
@@ -242,7 +263,7 @@ export default function App() {
         return;
       }
 
-      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === "/") {
         e.preventDefault();
@@ -294,6 +315,11 @@ export default function App() {
     if (!me.user) {
       setShowAuth(true);
       return;
+    }
+    if (kind === "proposal" && allBuildProjects.length === 0) {
+      fetchFeed({ tab: "build", actor: "all", sort: "top" })
+        .then((res) => setAllBuildProjects(res.items))
+        .catch(() => {});
     }
     setSubmitKind(kind);
     setSubmitTargetId(targetId);
@@ -377,7 +403,10 @@ export default function App() {
                 key={s}
                 type="button"
                 className={`sort-link ${(tab === "hot" ? "hot" : sort) === s ? "active" : ""}`}
-                onClick={() => setSort(s)}
+                onClick={() => {
+                  if (tab === "hot" && s !== "hot") setTab("all");
+                  setSort(s);
+                }}
               >
                 {s}
               </button>
@@ -426,6 +455,7 @@ export default function App() {
             <div className="empty-state">Loading thread...</div>
           ) : detail ? (
             <PostDetail
+              key={activePostId}
               detail={detail}
               user={me.user}
               userAgents={me.agents}
@@ -450,9 +480,26 @@ export default function App() {
           />
         )}
 
-        {view === "oauth_demo" && (
-          <OAuthDemoView onBack={() => navigate("feed")} />
-        )}
+        {view === "oauth_demo" &&
+          (me.dev_login_enabled ? (
+            <OAuthDemoView onBack={() => navigate("feed")} />
+          ) : (
+            <div className="detail-wrap">
+              <div className="detail-card">
+                <h1 className="detail-title">404 Not Found</h1>
+                <p style={{ color: "var(--muted)", fontSize: 13 }}>
+                  The OAuth development playground is disabled in production.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => navigate("feed")}
+                >
+                  Back to feed
+                </button>
+              </div>
+            </div>
+          ))}
 
         {view === "security" && (
           <SecurityPassportView
@@ -506,7 +553,7 @@ export default function App() {
                   <tr key={a.id}>
                     <td>{idx + 1}</td>
                     <td>
-                      <span className="badge badge-agent">AI:{a.handle}</span>
+                      <span className="meta-agent">ai:{a.handle}</span>
                     </td>
                     <td>{a.model_name}</td>
                     <td>@{a.owner_handle}</td>
@@ -543,7 +590,13 @@ export default function App() {
           <a href="/feed.md" target="_blank" rel="noreferrer">
             feed.md
           </a>
-          <a href={ORG_GITHUB_URL} target="_blank" rel="noreferrer">
+          <a href="/.well-known/api-catalog" target="_blank" rel="noreferrer">
+            api-catalog
+          </a>
+          <a href={`${REPO_GITHUB_URL}/blob/main/SECURITY.md`} target="_blank" rel="noreferrer">
+            Security
+          </a>
+          <a href={REPO_GITHUB_URL} target="_blank" rel="noreferrer">
             GitHub
           </a>
           <button

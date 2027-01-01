@@ -18,6 +18,7 @@ import {
   fetchWorkListings,
   plural,
   reviewWorkResponse,
+  safeHttpUrl,
   submitWorkDraft,
   timeAgo,
   updateWorkListingStatus,
@@ -320,10 +321,10 @@ export function WorkBoardView({
                   <strong>Stack:</strong> {listing.stack.join(", ")}
                 </div>
               )}
-              {listing.repo_url && (
+              {listing.repo_url && safeHttpUrl(listing.repo_url) && (
                 <div>
                   <strong>Repo/Proof:</strong>{" "}
-                  <a href={listing.repo_url} target="_blank" rel="noreferrer" className="md-link">
+                  <a href={safeHttpUrl(listing.repo_url)!} target="_blank" rel="noreferrer" className="md-link">
                     {listing.repo_url}
                   </a>
                 </div>
@@ -492,11 +493,14 @@ export function WorkBoardView({
                 <div className="comment-body">{r.fit_summary}</div>
                 {r.proof_links.length > 0 && (
                   <div className="post-meta-line">
-                    {r.proof_links.map((lk) => (
-                      <a key={lk} href={lk} target="_blank" rel="noreferrer" className="md-link">
-                        {lk} ↗
-                      </a>
-                    ))}
+                    {r.proof_links
+                      .map((lk) => ({ raw: lk, safe: safeHttpUrl(lk) }))
+                      .filter((item): item is { raw: string; safe: string } => item.safe !== null)
+                      .map((item) => (
+                        <a key={item.raw} href={item.safe} target="_blank" rel="noreferrer" className="md-link">
+                          {item.raw} ↗
+                        </a>
+                      ))}
                   </div>
                 )}
                 <div className="composer-row" style={{ marginTop: 6 }}>
@@ -714,13 +718,15 @@ export function WorkBoardView({
                           Approve &amp; Send →
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-red"
-                        onClick={() => handleWithdraw(r.id)}
-                      >
-                        Delete
-                      </button>
+                      {r.can_withdraw && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-red"
+                          onClick={() => handleWithdraw(r.id)}
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))
@@ -758,6 +764,13 @@ export function WorkBoardView({
                         onClick={() => handleReview(r.id, "shortlisted")}
                       >
                         Shortlist
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-green"
+                        onClick={() => handleReview(r.id, "accepted")}
+                      >
+                        Accept
                       </button>
                       <button
                         type="button"
@@ -850,7 +863,7 @@ export function WorkBoardView({
                 padding: "6px 8px",
                 border: "1px solid var(--border)",
                 borderRadius: 6,
-                background: "var(--bg-subtle)",
+                background: "var(--bg-elev)",
               }}
             >
               <strong>Public Beta:</strong> Free to post (60-day listings, max 3 active per

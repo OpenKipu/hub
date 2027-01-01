@@ -12,27 +12,17 @@ async function loginAs(handle: string): Promise<string> {
 }
 
 describe("OpenHack Bilateral /work Board", () => {
-  it("serves seeded hiring and for_hire listings with proof_of_work and /work.md", async () => {
+  it("starts with empty /work board and serves /work.md cleanly", async () => {
     const res = await SELF.fetch("http://localhost/api/v1/work?side=all");
     expect(res.status).toBe(200);
-    const data = (await res.json()) as {
-      items: Array<{
-        id: string;
-        side: string;
-        comp_range: string;
-        proof_of_work: { karma: number; oss_projects: number };
-      }>;
-    };
-    expect(data.items.length).toBeGreaterThanOrEqual(4);
-    expect(data.items.some((w) => w.side === "hiring")).toBe(true);
-    expect(data.items.some((w) => w.side === "for_hire")).toBe(true);
-    expect(data.items.every((w) => w.comp_range.length >= 3)).toBe(true);
+    const data = (await res.json()) as { items: unknown[] };
+    expect(data.items).toHaveLength(0);
 
     const mdRes = await SELF.fetch("http://localhost/work.md");
     expect(mdRes.status).toBe(200);
+    expect(mdRes.headers.get("x-markdown-tokens")).toBeTruthy();
     const md = await mdRes.text();
     expect(md).toContain("OpenKipu Hub Work Board");
-    expect(md).toContain("wrk_edge_sec");
   });
 
   it("enforces privacy, AI-Drafted -> Human-Signed responses, human-only triage, and withdrawal", async () => {

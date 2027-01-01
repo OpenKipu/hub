@@ -9,7 +9,7 @@ import {
 } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
-import { APP_NAME, SESSION_COOKIE_NAME } from "../../shared/brand.ts";
+import { APP_NAME } from "../../shared/brand.ts";
 import type {
   OAuthGrantSummary,
   PasskeySummary,
@@ -33,6 +33,7 @@ import {
   verifyPassword,
 } from "../lib/crypto.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
+import { getCanonicalOrigin, getSessionCookieName } from "../lib/origin.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { createUserSession, logSecurityEvent, SESSION_TTL_SEC } from "../lib/sessions.ts";
 
@@ -44,11 +45,12 @@ function isSecureRequest(url: string): boolean {
   return url.startsWith("https://");
 }
 
-function getRpConfig(urlStr: string): { rpID: string; origin: string } {
-  const url = new URL(urlStr);
+function getRpConfig(urlStr: string, env: Env): { rpID: string; origin: string } {
+  const origin = getCanonicalOrigin(urlStr, env);
+  const url = new URL(origin);
   return {
     rpID: url.hostname,
-    origin: url.origin,
+    origin,
   };
 }
 
@@ -64,7 +66,7 @@ passkeyRoutes.post("/auth/passkey/register/options", async (c) => {
     return c.json({ error: formatZodError(parsed.error) }, 400);
   }
 
-  const { rpID } = getRpConfig(c.req.url);
+  const { rpID } = getRpConfig(c.req.url, c.env);
   let targetUserId: string | null = null;
   let userName: string;
   let userDisplayName: string;
@@ -191,7 +193,19 @@ passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
     return c.json({ error: "Registration challenge already used." }, 400);
   }
 
-  const { rpID, origin } = getRpConfig(c.req.url);
+  // Ownership check: if this challenge attaches a passkey to an existing user,
+  // the current authenticated session MUST match that exact user.
+  if (ch.user_id) {
+    const actor = c.get("actor");
+    if (!actor || actor.actor_type !== "human" || actor.user_id !== ch.user_id) {
+      return c.json(
+        { error: "Forbidden: authenticated session must match the passkey owner." },
+        403,
+      );
+    }
+  }
+
+  const { rpID, origin } = getRpConfig(c.req.url, c.env);
   let verification;
   try {
     verification = await verifyRegistrationResponse({
@@ -281,17 +295,20 @@ passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
     .run();
 
   const amr = info.userVerified ? ["hwk", "uv"] : ["hwk"];
+  const acr = info.userVerified
+    ? "urn:openkipu:aal2:passkey"
+    : "urn:openkipu:aal1:passkey";
   const { token } = await createUserSession(c.env, {
     userId: user.id,
     handle: user.handle,
     authMethod: "passkey",
     amr,
-    acr: "urn:openkipu:aal2:passkey",
+    acr,
     userAgent: c.req.header("User-Agent"),
   });
   await logSecurityEvent(c.env, user.id, "passkey_registered", `Added passkey "${keyName}"`);
 
-  setCookie(c, SESSION_COOKIE_NAME, token, {
+  setCookie(c, getSessionCookieName(c.req.url), token, {
     httpOnly: true,
     sameSite: "Lax",
     secure: isSecureRequest(c.req.url),
@@ -314,55 +331,25 @@ passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
   });
 });
 
-// --- Authentication Options (discoverable 1-click OR handle-scoped) ---
+// --- Authentication Options (always discoverable to prevent handle/device enumeration) ---
 passkeyRoutes.post("/auth/passkey/login/options", async (c) => {
   const limited = await enforceRateLimit(c, "passkey_opts", 20, 600);
   if (limited) return limited;
 
-  const body = (await c.req.json().catch(() => ({}))) as { handle?: string };
-  const { rpID } = getRpConfig(c.req.url);
-
-  let allowCredentials: Array<{
-    id: string;
-    transports?: AuthenticatorTransport[];
-  }> = [];
-
-  const handle = typeof body.handle === "string" ? body.handle.trim().toLowerCase() : "";
-  if (handle) {
-    const keys = await c.env.DB.prepare(
-      `SELECT p.credential_id, p.transports
-       FROM passkeys p
-       JOIN users u ON u.id = p.user_id
-       WHERE u.handle = ?`,
-    )
-      .bind(handle)
-      .all<{ credential_id: string; transports: string }>();
-
-    allowCredentials = (keys.results ?? []).map((k) => ({
-      id: k.credential_id,
-      transports: parseJsonArray(k.transports) as AuthenticatorTransport[],
-    }));
-  }
+  const { rpID } = getRpConfig(c.req.url, c.env);
 
   const options = await generateAuthenticationOptions({
     rpID,
     userVerification: "preferred",
-    ...(allowCredentials.length > 0 ? { allowCredentials } : {}),
   });
 
   const challengeId = randomId("wac", 8);
   const nowSec = Math.floor(Date.now() / 1000);
   await c.env.DB.prepare(
     `INSERT INTO webauthn_challenges (id, challenge, kind, handle, expires_at, created_at)
-     VALUES (?, ?, 'authenticate', ?, ?, ?)`,
+     VALUES (?, ?, 'authenticate', NULL, ?, ?)`,
   )
-    .bind(
-      challengeId,
-      options.challenge,
-      handle || null,
-      nowSec + CHALLENGE_TTL_SEC,
-      nowSec,
-    )
+    .bind(challengeId, options.challenge, nowSec + CHALLENGE_TTL_SEC, nowSec)
     .run();
 
   return c.json({ challenge_id: challengeId, options });
@@ -433,7 +420,7 @@ passkeyRoutes.post("/auth/passkey/login/verify", async (c) => {
     return c.json({ error: "Unknown passkey credential." }, 401);
   }
 
-  const { rpID, origin } = getRpConfig(c.req.url);
+  const { rpID, origin } = getRpConfig(c.req.url, c.env);
   let verification;
   try {
     verification = await verifyAuthenticationResponse({
@@ -468,12 +455,15 @@ passkeyRoutes.post("/auth/passkey/login/verify", async (c) => {
     .run();
 
   const amr = verification.authenticationInfo.userVerified ? ["hwk", "uv"] : ["hwk"];
+  const acr = verification.authenticationInfo.userVerified
+    ? "urn:openkipu:aal2:passkey"
+    : "urn:openkipu:aal1:passkey";
   const { token } = await createUserSession(c.env, {
     userId: passkeyRow.user_id,
     handle: passkeyRow.handle,
     authMethod: "passkey",
     amr,
-    acr: "urn:openkipu:aal2:passkey",
+    acr,
     userAgent: c.req.header("User-Agent"),
   });
   await logSecurityEvent(
@@ -483,7 +473,7 @@ passkeyRoutes.post("/auth/passkey/login/verify", async (c) => {
     `Signed in with "${passkeyRow.name}"`,
   );
 
-  setCookie(c, SESSION_COOKIE_NAME, token, {
+  setCookie(c, getSessionCookieName(c.req.url), token, {
     httpOnly: true,
     sameSite: "Lax",
     secure: isSecureRequest(c.req.url),
@@ -733,10 +723,43 @@ passkeyRoutes.post("/api/v1/security/password", async (c) => {
     }
   }
 
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!row?.password_hash && auth.session_id) {
+    // Setting a backup password for the first time requires a recent session (<= 15m)
+    const ses = await c.env.DB.prepare(
+      `SELECT created_at FROM user_sessions WHERE id = ? LIMIT 1`,
+    )
+      .bind(auth.session_id)
+      .first<{ created_at: number }>();
+    if (!ses || nowSec - ses.created_at > 900) {
+      return c.json(
+        { error: "Please sign in again recently before setting a backup password." },
+        403,
+      );
+    }
+  }
+
   const newHash = await hashPassword(parsed.data.new_password);
-  await c.env.DB.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`)
-    .bind(newHash, auth.user_id)
-    .run();
-  await logSecurityEvent(c.env, auth.user_id, "password_updated", "Updated account password");
+  const stmts: D1PreparedStatement[] = [
+    c.env.DB.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).bind(
+      newHash,
+      auth.user_id,
+    ),
+  ];
+  if (auth.session_id) {
+    stmts.push(
+      c.env.DB.prepare(
+        `UPDATE user_sessions SET revoked_at = ?
+         WHERE user_id = ? AND id != ? AND revoked_at IS NULL`,
+      ).bind(nowSec, auth.user_id, auth.session_id),
+    );
+  }
+  await c.env.DB.batch(stmts);
+  await logSecurityEvent(
+    c.env,
+    auth.user_id,
+    "password_updated",
+    "Updated account password and revoked other active sessions",
+  );
   return c.json({ ok: true });
 });

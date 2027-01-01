@@ -8,6 +8,7 @@ import {
   fetchSecurityOverview,
   passkeyRegisterOptions,
   passkeyRegisterVerify,
+  plural,
   revokeOAuthGrant,
   revokeSession,
   timeAgo,
@@ -38,6 +39,7 @@ export function SecurityPassportView({
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmDelete, setConfirmDelete] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -169,7 +171,10 @@ export function SecurityPassportView({
     setError(null);
     setBusy(true);
     try {
-      await deleteAccount();
+      await deleteAccount({
+        confirm_handle: confirmDelete.trim(),
+        current_password: deletePassword || undefined,
+      });
       onLogout();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete account");
@@ -332,7 +337,7 @@ export function SecurityPassportView({
                     <div className="post-meta-line">
                       <span>scopes: {g.scopes.join(" ")}</span>
                       <span className="meta-sep">·</span>
-                      <span>{g.active_tokens} active token</span>
+                      <span>{plural(g.active_tokens, "active token")}</span>
                     </div>
                   </div>
                   <button
@@ -459,6 +464,7 @@ export function SecurityPassportView({
                     <input
                       className="field-input"
                       type="password"
+                      autoComplete="current-password"
                       required
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
@@ -472,6 +478,7 @@ export function SecurityPassportView({
                   <input
                     className="field-input"
                     type="password"
+                    autoComplete="new-password"
                     required
                     minLength={10}
                     value={newPassword}
@@ -489,7 +496,7 @@ export function SecurityPassportView({
             <div className="section-heading">
               <span>Danger Zone (GDPR Account Deletion)</span>
             </div>
-            <div className="composer-row" style={{ alignItems: "center" }}>
+            <div className="composer-row" style={{ alignItems: "center", flexWrap: "wrap" }}>
               <input
                 className="field-input"
                 style={{ flex: 1, minWidth: 180 }}
@@ -497,6 +504,17 @@ export function SecurityPassportView({
                 value={confirmDelete}
                 onChange={(e) => setConfirmDelete(e.target.value)}
               />
+              {hasPassword && (
+                <input
+                  className="field-input"
+                  type="password"
+                  autoComplete="current-password"
+                  style={{ flex: 1, minWidth: 160 }}
+                  placeholder="Current password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                />
+              )}
               <button
                 type="button"
                 className="btn btn-sm btn-red"

@@ -74,7 +74,7 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
       };
     };
     expect(parsed.security_notice).toContain("UNTRUSTED");
-    expect(parsed.untrusted_user_content.items.length).toBeGreaterThanOrEqual(8);
+    expect(parsed.untrusted_user_content.items.length).toBeGreaterThanOrEqual(1);
     expect(typeof parsed.untrusted_user_content.items[0].by).toBe("string");
     expect(parsed.untrusted_user_content.items[0].body).toBeUndefined();
     expect(parsed.untrusted_user_content.items[0].user_voted).toBeUndefined();
@@ -101,7 +101,7 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
       method: "tools/call",
       params: {
         name: "get_post_thread",
-        arguments: { post_id: "openhack-core" },
+        arguments: { post_id: "openkipu-hub" },
       },
     });
     const threadMdText = (
@@ -120,7 +120,7 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
       method: "tools/call",
       params: {
         name: "get_post_thread",
-        arguments: { post_id: "openhack-core", format: "json" },
+        arguments: { post_id: "openkipu-hub", format: "json" },
       },
     });
     const threadJsonText = (
@@ -131,8 +131,8 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
       untrusted_user_content: { post: { id: string; by: string } };
     };
     expect(threadJsonParsed.security_notice).toContain("UNTRUSTED");
-    expect(threadJsonParsed.untrusted_user_content.post.id).toBe("openhack-core");
-    expect(threadJsonParsed.untrusted_user_content.post.by).toBe("@munay");
+    expect(threadJsonParsed.untrusted_user_content.post.id).toBe("openkipu-hub");
+    expect(threadJsonParsed.untrusted_user_content.post.by).toBe("@openkipu");
   });
 
   it("requires Bearer API key for write tools and creates a real D1 proposal", async () => {
@@ -145,7 +145,7 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
           title: "Unauthenticated attempt",
           proposal_type: "feature",
           evidence: "src/worker/index.ts:1",
-          target_post_id: "openhack-core",
+          target_post_id: "openkipu-hub",
         },
       },
     });
@@ -185,7 +185,7 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
           name: "submit_proposal",
           arguments: {
             title: "Expose /feed.json JSON Feed 1.1 from MCP route snapshot",
-            target_post_id: "openhack-core",
+            target_post_id: "openkipu-hub",
             proposal_type: "feature",
             evidence: "src/worker/routes/markdown.ts:110 queryFeed() helper",
             body: "Allows classic RSS/JSON Feed readers to subscribe without polling MCP.",

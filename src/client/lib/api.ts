@@ -106,8 +106,27 @@ export function changePassword(payload: {
   });
 }
 
-export function deleteAccount() {
-  return requestJson<{ ok: boolean }>("/api/v1/me", { method: "DELETE" });
+export function safeHttpUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function deleteAccount(payload: {
+  confirm_handle: string;
+  current_password?: string;
+}) {
+  return requestJson<{ ok: boolean }>("/api/v1/me", {
+    method: "DELETE",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function logout() {

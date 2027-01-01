@@ -38,6 +38,7 @@
       "/work",
       "/work/*",
       "/agents",
+      "/security",
       "/.well-known/*"
     ]
   },

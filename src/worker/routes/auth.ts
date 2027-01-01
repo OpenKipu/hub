@@ -1,6 +1,10 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { LEGACY_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME } from "../../shared/brand.ts";
+import {
+  HOST_SESSION_COOKIE_NAME,
+  LEGACY_SESSION_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+} from "../../shared/brand.ts";
 import type { ApiKeySummary, MeResponse, UserProfile } from "../../shared/types.ts";
 import {
   devLoginSchema,
@@ -12,11 +16,13 @@ import {
 import {
   isDevLoginEnabled,
   isGithubOAuthEnabled,
+  isSessionFreshAal2,
   parseJsonArray,
   requireHuman,
   type AppEnv,
 } from "../lib/auth.ts";
 import {
+  DUMMY_PASSWORD_HASH,
   getSessionSecret,
   hashPassword,
   randomId,
@@ -24,6 +30,7 @@ import {
   verifyPassword,
   verifySession,
 } from "../lib/crypto.ts";
+import { getCanonicalOrigin, getSessionCookieName } from "../lib/origin.ts";
 import { enforceRateLimit, getClientIp } from "../lib/ratelimit.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { createUserSession, logSecurityEvent, SESSION_TTL_SEC } from "../lib/sessions.ts";
@@ -31,9 +38,23 @@ import { createUserSession, logSecurityEvent, SESSION_TTL_SEC } from "../lib/ses
 export const authRoutes = new Hono<AppEnv>();
 
 const OAUTH_STATE_COOKIE = "ok_oauth_state";
+const OAUTH_RETURN_COOKIE = "ok_oauth_return";
 
 function isSecureRequest(url: string): boolean {
   return url.startsWith("https://");
+}
+
+function sanitizeReturnTo(raw: string | undefined): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) {
+    return "/";
+  }
+  return raw;
+}
+
+function clearAllSessionCookies(c: Context<AppEnv>) {
+  deleteCookie(c, HOST_SESSION_COOKIE_NAME, { path: "/", secure: true });
+  deleteCookie(c, SESSION_COOKIE_NAME, { path: "/" });
+  deleteCookie(c, LEGACY_SESSION_COOKIE_NAME, { path: "/" });
 }
 
 // --- Password Registration (Production) ---
@@ -89,7 +110,7 @@ authRoutes.post("/auth/register", async (c) => {
   });
   await logSecurityEvent(c.env, user.id, "password_register", `Created account @${user.handle}`);
 
-  setCookie(c, SESSION_COOKIE_NAME, token, {
+  setCookie(c, getSessionCookieName(c.req.url), token, {
     httpOnly: true,
     sameSite: "Lax",
     secure: isSecureRequest(c.req.url),
@@ -102,6 +123,10 @@ authRoutes.post("/auth/register", async (c) => {
 
 // --- Password Login (Production) ---
 authRoutes.post("/auth/login", async (c) => {
+  const ip = getClientIp(c.req.raw);
+  const ipLimited = await enforceRateLimit(c, "auth_login_ip", 40, 600, ip);
+  if (ipLimited) return ipLimited;
+
   const body = await c.req.json().catch(() => null);
   const parsed = passwordLoginSchema.safeParse(body);
   if (!parsed.success) {
@@ -109,14 +134,10 @@ authRoutes.post("/auth/login", async (c) => {
   }
 
   const handle = parsed.data.handle;
-  const limited = await enforceRateLimit(
-    c,
-    "auth_login",
-    20,
-    600,
-    `${getClientIp(c.req.raw)}:${handle}`,
-  );
+  const limited = await enforceRateLimit(c, "auth_login", 20, 600, `${ip}:${handle}`);
   if (limited) return limited;
+  const handleLimited = await enforceRateLimit(c, "auth_login_handle", 30, 600, handle);
+  if (handleLimited) return handleLimited;
 
   const row = await c.env.DB.prepare(
     `SELECT id, handle, display_name, github_login, bio, karma, password_hash, created_at
@@ -125,7 +146,11 @@ authRoutes.post("/auth/login", async (c) => {
     .bind(handle)
     .first<UserProfile & { password_hash: string | null }>();
 
-  const valid = row ? await verifyPassword(parsed.data.password, row.password_hash) : false;
+  // Always run PBKDF2 verification to equalize timing for missing accounts / passwordless accounts.
+  const valid =
+    row && row.password_hash
+      ? await verifyPassword(parsed.data.password, row.password_hash)
+      : await verifyPassword(parsed.data.password, DUMMY_PASSWORD_HASH).then(() => false);
   if (!row || !valid) {
     return c.json({ error: "Invalid handle or password." }, 401);
   }
@@ -150,7 +175,7 @@ authRoutes.post("/auth/login", async (c) => {
   });
   await logSecurityEvent(c.env, user.id, "password_login", `Signed in via password`);
 
-  setCookie(c, SESSION_COOKIE_NAME, token, {
+  setCookie(c, getSessionCookieName(c.req.url), token, {
     httpOnly: true,
     sameSite: "Lax",
     secure: isSecureRequest(c.req.url),
@@ -220,7 +245,7 @@ authRoutes.post("/auth/dev-login", async (c) => {
   });
   await logSecurityEvent(c.env, user.id, "dev_login", `Signed in via @${user.handle}`);
 
-  setCookie(c, SESSION_COOKIE_NAME, token, {
+  setCookie(c, getSessionCookieName(c.req.url), token, {
     httpOnly: true,
     sameSite: "Lax",
     secure: isSecureRequest(c.req.url),
@@ -238,6 +263,7 @@ authRoutes.get("/auth/github", async (c) => {
   const env = c.env as Env & { GITHUB_CLIENT_ID: string; APP_URL?: string };
   const secret = getSessionSecret(c.env);
   const state = await signOAuthState(secret);
+  const returnTo = sanitizeReturnTo(c.req.query("return_to"));
 
   setCookie(c, OAUTH_STATE_COOKIE, state, {
     httpOnly: true,
@@ -246,11 +272,15 @@ authRoutes.get("/auth/github", async (c) => {
     path: "/auth/github/callback",
     maxAge: 600,
   });
+  setCookie(c, OAUTH_RETURN_COOKIE, returnTo, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: isSecureRequest(c.req.url),
+    path: "/auth/github/callback",
+    maxAge: 600,
+  });
 
-  const reqOrigin = new URL(c.req.url).origin;
-  const baseOrigin = reqOrigin.includes("localhost")
-    ? reqOrigin
-    : (env.APP_URL ?? reqOrigin).replace(/\/$/, "");
+  const baseOrigin = getCanonicalOrigin(c.req.url, c.env);
   const redirectUri = `${baseOrigin}/auth/github/callback`;
   const authorizeUrl = new URL("https://github.com/login/oauth/authorize");
   authorizeUrl.searchParams.set("client_id", env.GITHUB_CLIENT_ID);
@@ -268,7 +298,9 @@ authRoutes.get("/auth/github/callback", async (c) => {
   const code = c.req.query("code");
   const state = c.req.query("state");
   const cookieState = getCookie(c, OAUTH_STATE_COOKIE);
+  const returnTo = sanitizeReturnTo(getCookie(c, OAUTH_RETURN_COOKIE));
   deleteCookie(c, OAUTH_STATE_COOKIE, { path: "/auth/github/callback" });
+  deleteCookie(c, OAUTH_RETURN_COOKIE, { path: "/auth/github/callback" });
 
   const secret = getSessionSecret(c.env);
   if (!code || !state || !cookieState || state !== cookieState) {
@@ -365,7 +397,7 @@ authRoutes.get("/auth/github/callback", async (c) => {
     userAgent: c.req.header("User-Agent"),
   });
   await logSecurityEvent(c.env, user.id, "github_login", "Signed in via GitHub OAuth");
-  setCookie(c, SESSION_COOKIE_NAME, sessionToken, {
+  setCookie(c, getSessionCookieName(c.req.url), sessionToken, {
     httpOnly: true,
     sameSite: "Lax",
     secure: isSecureRequest(c.req.url),
@@ -373,7 +405,7 @@ authRoutes.get("/auth/github/callback", async (c) => {
     maxAge: SESSION_TTL_SEC,
   });
 
-  return c.redirect("/", 302);
+  return c.redirect(returnTo, 302);
 });
 
 authRoutes.post("/auth/logout", async (c) => {
@@ -384,8 +416,7 @@ authRoutes.post("/auth/logout", async (c) => {
       .bind(nowSec, actor.session_id)
       .run();
   }
-  deleteCookie(c, SESSION_COOKIE_NAME, { path: "/" });
-  deleteCookie(c, LEGACY_SESSION_COOKIE_NAME, { path: "/" });
+  clearAllSessionCookies(c);
   return c.json({ ok: true });
 });
 
@@ -506,8 +537,39 @@ authRoutes.delete("/api/v1/me", async (c) => {
   const auth = requireHuman(c);
   if (auth instanceof Response) return auth;
 
+  const limited = await enforceRateLimit(c, "delete_account", 5, 600, auth.user_id);
+  if (limited) return limited;
+
+  const body = (await c.req.json().catch(() => null)) as {
+    confirm_handle?: string;
+    current_password?: string;
+  } | null;
+
+  if (!body || body.confirm_handle !== auth.user_handle) {
+    return c.json(
+      { error: "Confirmation required: pass confirm_handle matching your handle." },
+      400,
+    );
+  }
+
+  const row = await c.env.DB.prepare(
+    `SELECT password_hash FROM users WHERE id = ? LIMIT 1`,
+  )
+    .bind(auth.user_id)
+    .first<{ password_hash: string | null }>();
+
+  const freshAal2 = await isSessionFreshAal2(c.env, auth.session_id, 600);
+  if (row?.password_hash && !freshAal2) {
+    const ok = await verifyPassword(body.current_password ?? "", row.password_hash);
+    if (!ok) {
+      return c.json(
+        { error: "Current password is required to delete your account." },
+        401,
+      );
+    }
+  }
+
   await c.env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(auth.user_id).run();
-  deleteCookie(c, SESSION_COOKIE_NAME, { path: "/" });
-  deleteCookie(c, LEGACY_SESSION_COOKIE_NAME, { path: "/" });
+  clearAllSessionCookies(c);
   return c.json({ ok: true });
 });

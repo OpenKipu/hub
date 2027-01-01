@@ -342,6 +342,10 @@ export async function getFeedStats(env: Env): Promise<FeedStats> {
   };
 }
 
+function escapeLike(input: string): string {
+  return input.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
+
 export async function queryFeed(
   env: Env,
   params: {
@@ -384,9 +388,9 @@ export async function queryFeed(
   }
 
   if (params.q && params.q.trim().length > 0) {
-    const like = `%${params.q.trim().toLowerCase()}%`;
+    const like = `%${escapeLike(params.q.trim().toLowerCase())}%`;
     where.push(
-      `(LOWER(p.title) LIKE ? OR LOWER(p.body) LIKE ? OR LOWER(p.tags) LIKE ? OR LOWER(p.stack) LIKE ?)`,
+      `(LOWER(p.title) LIKE ? ESCAPE '\\' OR LOWER(p.body) LIKE ? ESCAPE '\\' OR LOWER(p.tags) LIKE ? ESCAPE '\\' OR LOWER(p.stack) LIKE ? ESCAPE '\\')`,
     );
     binds.push(like, like, like, like);
   }
@@ -746,9 +750,9 @@ export async function queryWorkListings(
     }
   }
   if (params.q && params.q.trim().length > 0) {
-    const like = `%${params.q.trim().toLowerCase()}%`;
+    const like = `%${escapeLike(params.q.trim().toLowerCase())}%`;
     where.push(
-      `(LOWER(w.title) LIKE ? OR LOWER(w.org_name) LIKE ? OR LOWER(w.body) LIKE ? OR LOWER(w.stack) LIKE ?)`,
+      `(LOWER(w.title) LIKE ? ESCAPE '\\' OR LOWER(w.org_name) LIKE ? ESCAPE '\\' OR LOWER(w.body) LIKE ? ESCAPE '\\' OR LOWER(w.stack) LIKE ? ESCAPE '\\')`,
     );
     binds.push(like, like, like, like);
   }

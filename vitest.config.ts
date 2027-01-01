@@ -10,6 +10,7 @@ export default defineConfig({
         },
         miniflare: {
           bindings: {
+            SESSION_SECRET: "vitest-test-session-secret-32-bytes-minimum",
             TEST_MIGRATIONS: await readD1Migrations("./migrations"),
           },
         },

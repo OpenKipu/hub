@@ -9,12 +9,14 @@ export interface CleanupSummary {
   purged_refresh_tokens: number;
   purged_sessions: number;
   purged_security_events: number;
+  purged_dcr_clients: number;
 }
 
 export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
   const nowSec = Math.floor(Date.now() / 1000);
   const twoDaysAgo = nowSec - 2 * 86400;
   const sevenDaysAgo = nowSec - 7 * 86400;
+  const thirtyDaysAgo = nowSec - 30 * 86400;
   const ninetyDaysAgo = nowSec - 90 * 86400;
 
   const [
@@ -28,6 +30,7 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
     rtRes,
     sesRes,
     evtRes,
+    dcrRes,
   ] = await env.DB.batch([
     env.DB.prepare(
       `UPDATE work_listings SET status = 'closed'
@@ -50,6 +53,13 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
       `DELETE FROM user_sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)`,
     ).bind(sevenDaysAgo, sevenDaysAgo),
     env.DB.prepare(`DELETE FROM security_events WHERE created_at < ?`).bind(ninetyDaysAgo),
+    env.DB.prepare(
+      `DELETE FROM oauth_clients
+       WHERE owner_user_id = 'usr_dcr_registry'
+         AND created_at < ?
+         AND id NOT IN (SELECT DISTINCT client_id FROM oauth_tokens WHERE revoked_at IS NULL AND expires_at > ?)
+         AND id NOT IN (SELECT DISTINCT client_id FROM oauth_refresh_tokens WHERE revoked_at IS NULL AND expires_at > ?)`,
+    ).bind(thirtyDaysAgo, nowSec, nowSec),
   ]);
 
   const summary: CleanupSummary = {
@@ -63,6 +73,7 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
     purged_refresh_tokens: rtRes.meta?.changes ?? 0,
     purged_sessions: sesRes.meta?.changes ?? 0,
     purged_security_events: evtRes.meta?.changes ?? 0,
+    purged_dcr_clients: dcrRes.meta?.changes ?? 0,
   };
 
   console.log(JSON.stringify({ event: "maintenance_cleanup", ...summary }));

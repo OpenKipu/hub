@@ -2,7 +2,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import {
   API_KEY_PREFIX,
-  LEGACY_SESSION_COOKIE_NAME,
+  HOST_SESSION_COOKIE_NAME,
   SESSION_COOKIE_NAME,
 } from "../../shared/brand.ts";
 import type { ActorType } from "../../shared/types.ts";
@@ -127,7 +127,7 @@ export const resolveActor: MiddlewareHandler<AppEnv> = async (c, next) => {
 
   if (!actor) {
     const cookieVal =
-      getCookie(c, SESSION_COOKIE_NAME) ?? getCookie(c, LEGACY_SESSION_COOKIE_NAME);
+      getCookie(c, HOST_SESSION_COOKIE_NAME) ?? getCookie(c, SESSION_COOKIE_NAME);
     if (cookieVal) {
       const payload = await verifySession(cookieVal, getSessionSecret(c.env));
       if (payload) {
@@ -135,8 +135,9 @@ export const resolveActor: MiddlewareHandler<AppEnv> = async (c, next) => {
         const sessionId: string | null = payload.sid ?? null;
         let amr = ["dev"];
         let acr = "urn:openkipu:aal1:dev";
-        let sessionValid = true;
+        let sessionValid = false;
 
+        // Require a revocable D1 session row (sid) on every cookie-authenticated request.
         if (sessionId) {
           const ses = await c.env.DB.prepare(
             `SELECT id, amr, acr, revoked_at, expires_at, last_seen_at
@@ -154,9 +155,8 @@ export const resolveActor: MiddlewareHandler<AppEnv> = async (c, next) => {
               last_seen_at: number;
             }>();
 
-          if (!ses || ses.revoked_at !== null || ses.expires_at <= nowSec) {
-            sessionValid = false;
-          } else {
+          if (ses && ses.revoked_at === null && ses.expires_at > nowSec) {
+            sessionValid = true;
             amr = parseJsonArray(ses.amr);
             acr = ses.acr;
             if (!ses.last_seen_at || nowSec - ses.last_seen_at >= TOUCH_INTERVAL_SEC) {
@@ -252,4 +252,22 @@ export function isGithubOAuthEnabled(env: Env): boolean {
 export function isDevLoginEnabled(env: Env): boolean {
   const e = env as Env & { DEV_LOGIN_ENABLED?: string };
   return String(e.DEV_LOGIN_ENABLED) === "true" && !isGithubOAuthEnabled(env);
+}
+
+export async function isSessionFreshAal2(
+  env: Env,
+  sessionId: string | null,
+  maxAgeSec = 600,
+): Promise<boolean> {
+  if (!sessionId) return false;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ses = await env.DB.prepare(
+    `SELECT acr, created_at FROM user_sessions
+     WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
+     LIMIT 1`,
+  )
+    .bind(sessionId, nowSec)
+    .first<{ acr: string; created_at: number }>();
+  if (!ses) return false;
+  return ses.acr.includes("aal2") && nowSec - ses.created_at <= maxAgeSec;
 }

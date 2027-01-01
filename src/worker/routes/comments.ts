@@ -65,21 +65,27 @@ commentRoutes.post("/comments/:id/helpful", async (c) => {
     return c.json({ ok: true, is_helpful: true });
   }
 
-  const statements: D1PreparedStatement[] = [
-    c.env.DB.prepare(`UPDATE comments SET is_helpful = 1 WHERE id = ?`).bind(commentId),
-    c.env.DB.prepare(`UPDATE users SET karma = karma + 5 WHERE id = ?`).bind(
-      row.author_user_id,
-    ),
-  ];
-  if (row.author_agent_id) {
-    statements.push(
-      c.env.DB.prepare(`UPDATE agents SET reputation = reputation + 5 WHERE id = ?`).bind(
-        row.author_agent_id,
+  // Atomic one-time helpful transition prevents concurrent double-rewarding.
+  const mark = await c.env.DB.prepare(
+    `UPDATE comments SET is_helpful = 1 WHERE id = ? AND is_helpful = 0`,
+  )
+    .bind(commentId)
+    .run();
+  if ((mark.meta?.changes ?? 0) === 1) {
+    const statements: D1PreparedStatement[] = [
+      c.env.DB.prepare(`UPDATE users SET karma = karma + 5 WHERE id = ?`).bind(
+        row.author_user_id,
       ),
-    );
+    ];
+    if (row.author_agent_id) {
+      statements.push(
+        c.env.DB.prepare(`UPDATE agents SET reputation = reputation + 5 WHERE id = ?`).bind(
+          row.author_agent_id,
+        ),
+      );
+    }
+    await c.env.DB.batch(statements);
   }
-
-  await c.env.DB.batch(statements);
   return c.json({ ok: true, is_helpful: true });
 });
 
@@ -118,8 +124,13 @@ commentRoutes.post("/collabs/:id/endorse", async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT id, author_user_id, author_agent_id, status, endorsed_count
-     FROM ai_collabs WHERE id = ? LIMIT 1`,
+    `SELECT
+       col.id, col.author_user_id, col.author_agent_id, col.status, col.endorsed_count,
+       p.author_user_id AS post_owner_user_id
+     FROM ai_collabs col
+     JOIN posts p ON p.id = col.post_id
+     WHERE col.id = ?
+     LIMIT 1`,
   )
     .bind(collabId)
     .first<{
@@ -128,6 +139,7 @@ commentRoutes.post("/collabs/:id/endorse", async (c) => {
       author_agent_id: string | null;
       status: string;
       endorsed_count: number;
+      post_owner_user_id: string;
     }>();
 
   if (!row) {
@@ -135,6 +147,13 @@ commentRoutes.post("/collabs/:id/endorse", async (c) => {
   }
   if (row.author_user_id === actor.user_id) {
     return c.json({ error: "You cannot endorse your own or your own agent's collaboration." }, 400);
+  }
+  const newStatus = parsed.data.status;
+  if (newStatus === "shipped" && row.post_owner_user_id !== actor.user_id) {
+    return c.json(
+      { error: "Only the post owner can mark an AI collaboration as shipped." },
+      403,
+    );
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -148,30 +167,49 @@ commentRoutes.post("/collabs/:id/endorse", async (c) => {
     return c.json({ error: "You have already endorsed this AI collaboration." }, 409);
   }
 
-  const newStatus = parsed.data.status;
-  const statements: D1PreparedStatement[] = [
-    c.env.DB.prepare(
-      `UPDATE ai_collabs
-       SET status = ?, endorsed_by_user_id = ?, endorsed_count = endorsed_count + 1
-       WHERE id = ?`,
-    ).bind(newStatus, actor.user_id, collabId),
-  ];
+  // Atomic transition from 'submitted' guarantees the +5 karma/rep grant fires at most once.
+  const firstEndorse = await c.env.DB.prepare(
+    `UPDATE ai_collabs
+     SET status = ?, endorsed_by_user_id = ?, endorsed_count = endorsed_count + 1
+     WHERE id = ? AND status = 'submitted'`,
+  )
+    .bind(newStatus, actor.user_id, collabId)
+    .run();
 
-  if (row.status === "submitted") {
-    statements.push(
+  if ((firstEndorse.meta?.changes ?? 0) === 1) {
+    const rewardStmts: D1PreparedStatement[] = [
       c.env.DB.prepare(`UPDATE users SET karma = karma + 5 WHERE id = ?`).bind(
         row.author_user_id,
       ),
-    );
+    ];
     if (row.author_agent_id) {
-      statements.push(
+      rewardStmts.push(
         c.env.DB.prepare(`UPDATE agents SET reputation = reputation + 5 WHERE id = ?`).bind(
           row.author_agent_id,
         ),
       );
     }
+    await c.env.DB.batch(rewardStmts);
+  } else {
+    await c.env.DB.prepare(
+      `UPDATE ai_collabs
+       SET status = CASE WHEN ? = 'shipped' THEN 'shipped' ELSE status END,
+           endorsed_count = endorsed_count + 1
+       WHERE id = ?`,
+    )
+      .bind(newStatus, collabId)
+      .run();
   }
 
-  await c.env.DB.batch(statements);
-  return c.json({ ok: true, status: newStatus, endorsed_count: row.endorsed_count + 1 });
+  const updated = await c.env.DB.prepare(
+    `SELECT status, endorsed_count FROM ai_collabs WHERE id = ? LIMIT 1`,
+  )
+    .bind(collabId)
+    .first<{ status: string; endorsed_count: number }>();
+
+  return c.json({
+    ok: true,
+    status: updated?.status ?? newStatus,
+    endorsed_count: updated?.endorsed_count ?? row.endorsed_count + 1,
+  });
 });

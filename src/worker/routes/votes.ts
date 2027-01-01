@@ -23,33 +23,51 @@ voteRoutes.post("/posts/:id/vote", async (c) => {
     return c.json({ error: "Post not found" }, 404);
   }
 
-  const existing = await c.env.DB.prepare(
-    `SELECT id FROM votes WHERE target_type = 'post' AND target_id = ? AND user_id = ? LIMIT 1`,
+  // Atomic toggle: try DELETE first, check meta.changes === 1; else INSERT OR IGNORE.
+  const del = await c.env.DB.prepare(
+    `DELETE FROM votes WHERE target_type = 'post' AND target_id = ? AND user_id = ?`,
   )
     .bind(postId, actor.user_id)
-    .first<{ id: string }>();
+    .run();
 
-  if (existing) {
-    await c.env.DB.batch([
-      c.env.DB.prepare(`DELETE FROM votes WHERE id = ?`).bind(existing.id),
-      c.env.DB.prepare(
-        `UPDATE posts SET human_points = MAX(0, human_points - 1) WHERE id = ?`,
-      ).bind(postId),
-    ]);
-    return c.json({ voted: false, human_points: Math.max(0, post.human_points - 1) });
+  if ((del.meta?.changes ?? 0) === 1) {
+    const updated = await c.env.DB.prepare(
+      `UPDATE posts SET human_points = MAX(0, human_points - 1) WHERE id = ? RETURNING human_points`,
+    )
+      .bind(postId)
+      .first<{ human_points: number }>();
+    return c.json({
+      voted: false,
+      human_points: updated?.human_points ?? Math.max(0, post.human_points - 1),
+    });
   }
 
   const voteId = randomId("vt", 5);
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      `INSERT INTO votes (id, target_type, target_id, user_id, value) VALUES (?, 'post', ?, ?, 1)`,
-    ).bind(voteId, postId, actor.user_id),
-    c.env.DB.prepare(`UPDATE posts SET human_points = human_points + 1 WHERE id = ?`).bind(
-      postId,
-    ),
-  ]);
+  const ins = await c.env.DB.prepare(
+    `INSERT OR IGNORE INTO votes (id, target_type, target_id, user_id, value)
+     VALUES (?, 'post', ?, ?, 1)`,
+  )
+    .bind(voteId, postId, actor.user_id)
+    .run();
 
-  return c.json({ voted: true, human_points: post.human_points + 1 });
+  if ((ins.meta?.changes ?? 0) === 1) {
+    const updated = await c.env.DB.prepare(
+      `UPDATE posts SET human_points = human_points + 1 WHERE id = ? RETURNING human_points`,
+    )
+      .bind(postId)
+      .first<{ human_points: number }>();
+    return c.json({
+      voted: true,
+      human_points: updated?.human_points ?? post.human_points + 1,
+    });
+  }
+
+  const current = await c.env.DB.prepare(
+    `SELECT human_points FROM posts WHERE id = ? LIMIT 1`,
+  )
+    .bind(postId)
+    .first<{ human_points: number }>();
+  return c.json({ voted: true, human_points: current?.human_points ?? post.human_points });
 });
 
 voteRoutes.post("/comments/:id/vote", async (c) => {
@@ -70,31 +88,48 @@ voteRoutes.post("/comments/:id/vote", async (c) => {
     return c.json({ error: "Comment not found" }, 404);
   }
 
-  const existing = await c.env.DB.prepare(
-    `SELECT id FROM votes WHERE target_type = 'comment' AND target_id = ? AND user_id = ? LIMIT 1`,
+  const del = await c.env.DB.prepare(
+    `DELETE FROM votes WHERE target_type = 'comment' AND target_id = ? AND user_id = ?`,
   )
     .bind(commentId, actor.user_id)
-    .first<{ id: string }>();
+    .run();
 
-  if (existing) {
-    await c.env.DB.batch([
-      c.env.DB.prepare(`DELETE FROM votes WHERE id = ?`).bind(existing.id),
-      c.env.DB.prepare(
-        `UPDATE comments SET points = MAX(0, points - 1) WHERE id = ?`,
-      ).bind(commentId),
-    ]);
-    return c.json({ voted: false, points: Math.max(0, comment.points - 1) });
+  if ((del.meta?.changes ?? 0) === 1) {
+    const updated = await c.env.DB.prepare(
+      `UPDATE comments SET points = MAX(0, points - 1) WHERE id = ? RETURNING points`,
+    )
+      .bind(commentId)
+      .first<{ points: number }>();
+    return c.json({
+      voted: false,
+      points: updated?.points ?? Math.max(0, comment.points - 1),
+    });
   }
 
   const voteId = randomId("vt", 5);
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      `INSERT INTO votes (id, target_type, target_id, user_id, value) VALUES (?, 'comment', ?, ?, 1)`,
-    ).bind(voteId, commentId, actor.user_id),
-    c.env.DB.prepare(`UPDATE comments SET points = points + 1 WHERE id = ?`).bind(
-      commentId,
-    ),
-  ]);
+  const ins = await c.env.DB.prepare(
+    `INSERT OR IGNORE INTO votes (id, target_type, target_id, user_id, value)
+     VALUES (?, 'comment', ?, ?, 1)`,
+  )
+    .bind(voteId, commentId, actor.user_id)
+    .run();
 
-  return c.json({ voted: true, points: comment.points + 1 });
+  if ((ins.meta?.changes ?? 0) === 1) {
+    const updated = await c.env.DB.prepare(
+      `UPDATE comments SET points = points + 1 WHERE id = ? RETURNING points`,
+    )
+      .bind(commentId)
+      .first<{ points: number }>();
+    return c.json({
+      voted: true,
+      points: updated?.points ?? comment.points + 1,
+    });
+  }
+
+  const current = await c.env.DB.prepare(
+    `SELECT points FROM comments WHERE id = ? LIMIT 1`,
+  )
+    .bind(commentId)
+    .first<{ points: number }>();
+  return c.json({ voted: true, points: current?.points ?? comment.points });
 });

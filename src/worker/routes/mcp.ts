@@ -21,7 +21,8 @@ import {
   queryWorkListings,
 } from "../lib/db.ts";
 import { createAiCollabForActor, createPostForActor } from "../lib/mutations.ts";
-import { checkRateLimit } from "../lib/ratelimit.ts";
+import { checkRateLimit, enforceRateLimit } from "../lib/ratelimit.ts";
+import { getCanonicalOrigin } from "../lib/origin.ts";
 import { wrapUntrustedForAgent } from "../lib/sanitize.ts";
 import {
   buildLlmsTxt,
@@ -311,6 +312,9 @@ mcpRoutes.all("/mcp", async (c) => {
     );
   }
 
+  const reqLimited = await enforceRateLimit(c, "mcp_req", 120, 60);
+  if (reqLimited) return reqLimited;
+
   let body: JsonRpcRequest;
   try {
     body = (await c.req.json()) as JsonRpcRequest;
@@ -355,15 +359,15 @@ mcpRoutes.all("/mcp", async (c) => {
 
   if (body.method === "resources/read") {
     const uri = typeof params.uri === "string" ? params.uri : "";
-    const origin = new URL(c.req.url).origin;
-    if (uri === "openkipu://llms.txt" || uri === "openhack://llms.txt") {
+    const origin = getCanonicalOrigin(c.req.url, c.env);
+    if (uri === "openkipu://llms.txt") {
       return c.json(
         jsonRpcResult(id, {
           contents: [{ uri, mimeType: "text/plain", text: buildLlmsTxt(origin) }],
         }),
       );
     }
-    if (uri === "openkipu://feed/hot" || uri === "openhack://feed/hot") {
+    if (uri === "openkipu://feed/hot") {
       const feed = await queryFeed(c.env, { tab: "hot", sort: "hot", limit: 15 }, null);
       return c.json(
         jsonRpcResult(id, {

@@ -224,16 +224,33 @@ export async function verifyPassword(
   return timingSafeEqualStrings(bytesToHex(new Uint8Array(derived)), expectedHex);
 }
 
+// Valid-format PBKDF2-SHA256 dummy hash (100k iterations) used to equalize
+// login response timing when a handle does not exist or has no password.
+export const DUMMY_PASSWORD_HASH =
+  "pbkdf2_sha256$100000$00112233445566778899aabbccddeeff$0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 export function getSessionSecret(env: Env): string {
-  const configured = (env as Env & { SESSION_SECRET?: string }).SESSION_SECRET;
+  const e = env as Env & {
+    SESSION_SECRET?: string;
+    DEV_LOGIN_ENABLED?: string;
+    APP_URL?: string;
+  };
+  const configured = e.SESSION_SECRET;
   if (configured && configured.length >= 16) {
     return configured;
   }
-  console.log(
-    JSON.stringify({
-      level: "warn",
-      message: "SESSION_SECRET missing or short; using dev fallback secret",
-    }),
-  );
-  return "openkipu-local-dev-only-secret-change-in-production";
+  const isDevFlag = String(e.DEV_LOGIN_ENABLED) === "true";
+  const isLocalAppUrl = (() => {
+    if (!e.APP_URL) return false;
+    try {
+      const h = new URL(e.APP_URL).hostname;
+      return h === "localhost" || h === "127.0.0.1";
+    } catch {
+      return false;
+    }
+  })();
+  if (isDevFlag || isLocalAppUrl) {
+    return "openkipu-local-dev-only-secret-change-in-production";
+  }
+  throw new Error("SESSION_SECRET must be configured (>= 16 chars) in production.");
 }

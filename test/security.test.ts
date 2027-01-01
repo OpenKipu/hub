@@ -21,33 +21,34 @@ describe("OpenHack Passkeys (WebAuthn) & Security Passport", () => {
     expect(regJson.options.rp.id).toBe("localhost");
     expect(regJson.options.user.name).toBe("pk_newuser");
 
-    // Existing seeded handle should be rejected for anonymous registration
+    // Existing official handle @openkipu should be rejected for anonymous registration
     const dupRes = await SELF.fetch(
       "http://localhost/auth/passkey/register/options",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ handle: "munay" }),
+        body: JSON.stringify({ handle: "openkipu" }),
       },
     );
     expect(dupRes.status).toBe(409);
 
-    // Discoverable login options
+    // Discoverable login options never expose allowCredentials by handle
     const loginOpt = await SELF.fetch(
       "http://localhost/auth/passkey/login/options",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ handle: "openkipu" }),
       },
     );
     expect(loginOpt.status).toBe(200);
     const loginJson = (await loginOpt.json()) as {
       challenge_id: string;
-      options: { rpId: string; challenge: string };
+      options: { rpId: string; challenge: string; allowCredentials?: unknown[] };
     };
     expect(loginJson.challenge_id.startsWith("wac_")).toBe(true);
     expect(loginJson.options.rpId).toBe("localhost");
+    expect(loginJson.options.allowCredentials).toBeUndefined();
   });
 
   it("supports revocable D1 sessions, audit log overview, and OAuth grant revocation", async () => {

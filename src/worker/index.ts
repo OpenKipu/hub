@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { APP_NAME, APP_VERSION } from "../shared/brand.ts";
 import { resolveActor, type AppEnv } from "./lib/auth.ts";
@@ -6,6 +6,7 @@ import {
   maybeRunOpportunisticMaintenance,
   runMaintenanceCleanup,
 } from "./lib/maintenance.ts";
+import { isTrustedBrowserOrigin } from "./lib/origin.ts";
 import { agentRoutes } from "./routes/agents.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { commentRoutes } from "./routes/comments.ts";
@@ -68,20 +69,11 @@ app.use("*", async (c, next) => {
   );
 });
 
-// Strict CORS on /api/*: allow credentials ONLY for same-origin / configured APP_URL / localhost
+// Strict CORS on /api/*: allow credentials ONLY for same-origin / configured APP_URL / localhost in dev
 app.use("/api/*", async (c, next) => {
   const origin = c.req.header("Origin");
   if (origin) {
-    const reqOrigin = new URL(c.req.url).origin;
-    const appOrigin = (() => {
-      try {
-        return c.env.APP_URL ? new URL(c.env.APP_URL).origin : reqOrigin;
-      } catch {
-        return reqOrigin;
-      }
-    })();
-    const isLocal = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-    const isTrusted = origin === reqOrigin || origin === appOrigin || isLocal;
+    const isTrusted = isTrustedBrowserOrigin(origin, c.req.url, c.env);
 
     if (isTrusted) {
       c.header("Access-Control-Allow-Origin", origin);
@@ -99,6 +91,34 @@ app.use("/api/*", async (c, next) => {
   }
   await next();
 });
+
+// CSRF defense-in-depth on cookie-authenticated mutations (/api/* and /auth/*)
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const csrfGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (MUTATING_METHODS.has(c.req.method)) {
+    const authHeader = c.req.header("Authorization") ?? "";
+    const usesBearer = authHeader.toLowerCase().startsWith("bearer ");
+    if (!usesBearer) {
+      const secFetchSite = c.req.header("Sec-Fetch-Site");
+      if (secFetchSite === "cross-site") {
+        return c.json(
+          { error: "Cross-site state-changing request blocked (CSRF protection)." },
+          403,
+        );
+      }
+      const origin = c.req.header("Origin");
+      if (origin && !isTrustedBrowserOrigin(origin, c.req.url, c.env)) {
+        return c.json(
+          { error: "Untrusted Origin for state-changing request." },
+          403,
+        );
+      }
+    }
+  }
+  await next();
+};
+app.use("/api/*", csrfGuard);
+app.use("/auth/*", csrfGuard);
 
 app.use(
   "/mcp",
@@ -168,10 +188,11 @@ app.route("/", markdownRoutes);
 app.route("/", mcpRoutes);
 app.route("/", seoRoutes);
 
-// Static assets / SPA fallback for everything else
+// Static assets / SPA fallback for everything else (clone response so security headers are mutable)
 app.all("*", async (c) => {
   if (c.env.ASSETS) {
-    return c.env.ASSETS.fetch(c.req.raw);
+    const assetRes = await c.env.ASSETS.fetch(c.req.raw);
+    return new Response(assetRes.body, assetRes);
   }
   return c.json({ error: "Not found" }, 404);
 });

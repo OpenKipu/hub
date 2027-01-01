@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { OAUTH_SCOPES } from "../../shared/brand.ts";
+import { MAX_OAUTH_CLIENTS_PER_USER, OAUTH_SCOPES } from "../../shared/brand.ts";
 import type {
   OAuthAuthorizeInfo,
   OAuthClientSummary,
@@ -12,7 +12,7 @@ import {
   formatZodError,
   oauthDecisionSchema,
 } from "../../shared/validation.ts";
-import { parseJsonArray, requireHuman, type AppEnv } from "../lib/auth.ts";
+import { isDevLoginEnabled, parseJsonArray, requireHuman, type AppEnv } from "../lib/auth.ts";
 import {
   bytesToHex,
   randomId,
@@ -21,6 +21,7 @@ import {
 } from "../lib/crypto.ts";
 import { listPublicJwks, signIdToken, verifyPkceS256 } from "../lib/oidc.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
+import { getCanonicalOrigin } from "../lib/origin.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
 
@@ -80,14 +81,9 @@ function mapClientSummary(row: OAuthClientRow): OAuthClientSummary {
 function isAllowedRedirectUri(
   client: OAuthClientRow,
   redirectUri: string,
-  origin: string,
 ): boolean {
   const registered = parseJsonArray(client.redirect_uris);
-  if (registered.includes(redirectUri)) return true;
-  if (client.id === "oh_app_demo" && redirectUri === `${origin}/oauth/demo`) {
-    return true;
-  }
-  return false;
+  return registered.includes(redirectUri);
 }
 
 function resolveScopes(client: OAuthClientRow, rawScope: string | undefined): string[] {
@@ -274,21 +270,21 @@ function buildAuthServerMetadata(origin: string) {
 
 // --- OIDC / OAuth 2.1 Discovery & JWKS ---
 oauthRoutes.get("/.well-known/openid-configuration", (c) => {
-  return c.json(buildAuthServerMetadata(new URL(c.req.url).origin), 200, {
+  return c.json(buildAuthServerMetadata(getCanonicalOrigin(c.req.url, c.env)), 200, {
     "Cache-Control": "public, max-age=300",
   });
 });
 
 // RFC 8414 OAuth 2.0 Authorization Server Metadata (used by MCP clients & OAuth 2.1 SDKs)
 oauthRoutes.get("/.well-known/oauth-authorization-server", (c) => {
-  return c.json(buildAuthServerMetadata(new URL(c.req.url).origin), 200, {
+  return c.json(buildAuthServerMetadata(getCanonicalOrigin(c.req.url, c.env)), 200, {
     "Cache-Control": "public, max-age=300",
   });
 });
 
 // RFC 9728 OAuth 2.0 Protected Resource Metadata (MCP endpoint)
 oauthRoutes.get("/.well-known/oauth-protected-resource", (c) => {
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
   return c.json(
     {
       resource: `${origin}/mcp`,
@@ -385,7 +381,6 @@ oauthRoutes.post("/oauth/par", async (c) => {
   const basic = parseBasicAuth(c.req.header("Authorization"));
   const clientId = params.client_id ?? basic?.id ?? "";
   const clientSecret = params.client_secret ?? basic?.secret ?? "";
-  const origin = new URL(c.req.url).origin;
 
   const authRes = await authenticateClient(c.env, clientId, clientSecret);
   if (!authRes.ok) {
@@ -401,7 +396,7 @@ oauthRoutes.post("/oauth/par", async (c) => {
   if (responseType !== "code") {
     return c.json({ error: "invalid_request", error_description: "Only response_type=code is supported." }, 400);
   }
-  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri, origin)) {
+  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri)) {
     return c.json({ error: "invalid_request", error_description: "Invalid or unregistered redirect_uri." }, 400);
   }
   if (client.client_type === "public" && (!codeChallenge || codeChallengeMethod !== "S256")) {
@@ -454,6 +449,21 @@ oauthRoutes.get("/api/v1/oauth/clients", async (c) => {
 oauthRoutes.post("/api/v1/oauth/clients", async (c) => {
   const auth = requireHuman(c);
   if (auth instanceof Response) return auth;
+
+  const limited = await enforceRateLimit(c, "oauth_create_client", 15, 3600, auth.user_id);
+  if (limited) return limited;
+
+  const countRow = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM oauth_clients WHERE owner_user_id = ?`,
+  )
+    .bind(auth.user_id)
+    .first<{ cnt: number }>();
+  if ((countRow?.cnt ?? 0) >= MAX_OAUTH_CLIENTS_PER_USER) {
+    return c.json(
+      { error: `OAuth app limit reached: maximum ${MAX_OAUTH_CLIENTS_PER_USER} apps per account.` },
+      403,
+    );
+  }
 
   const body = await c.req.json().catch(() => null);
   const parsed = createOAuthClientSchema.safeParse(body);
@@ -582,7 +592,6 @@ oauthRoutes.get("/api/v1/oauth/authorize-info", async (c) => {
     resource = par.resource;
   }
 
-  const origin = new URL(c.req.url).origin;
   if (responseType !== "code") {
     return c.json({ error: "Unsupported response_type. Only 'code' is supported." }, 400);
   }
@@ -596,7 +605,7 @@ oauthRoutes.get("/api/v1/oauth/authorize-info", async (c) => {
   if (!client) {
     return c.json({ error: "Unknown client_id" }, 404);
   }
-  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri, origin)) {
+  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri)) {
     return c.json({ error: "Invalid or unregistered redirect_uri" }, 400);
   }
   if (client.client_type === "public" && (!codeChallenge || codeChallengeMethod !== "S256")) {
@@ -675,7 +684,6 @@ oauthRoutes.post("/api/v1/oauth/authorize", async (c) => {
     resource = par.resource;
   }
 
-  const origin = new URL(c.req.url).origin;
   const client = await c.env.DB.prepare(
     `SELECT * FROM oauth_clients WHERE id = ? LIMIT 1`,
   )
@@ -685,7 +693,7 @@ oauthRoutes.post("/api/v1/oauth/authorize", async (c) => {
   if (!client) {
     return c.json({ error: "Unknown client_id" }, 404);
   }
-  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri, origin)) {
+  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri)) {
     return c.json({ error: "Invalid or unregistered redirect_uri" }, 400);
   }
   if (
@@ -846,7 +854,7 @@ oauthRoutes.post("/oauth/token", async (c) => {
   const grantType = params.grant_type;
   const clientId = params.client_id ?? basic?.id ?? "";
   const clientSecret = params.client_secret ?? basic?.secret ?? "";
-  const origin = new URL(c.req.url).origin;
+  const origin = getCanonicalOrigin(c.req.url, c.env);
 
   c.header("Cache-Control", "no-store");
   c.header("Pragma", "no-cache");
@@ -1023,7 +1031,8 @@ oauthRoutes.post("/oauth/token", async (c) => {
     }
 
     const mark = await c.env.DB.prepare(
-      `UPDATE oauth_refresh_tokens SET rotated_at = ? WHERE token_hash = ? AND rotated_at IS NULL`,
+      `UPDATE oauth_refresh_tokens SET rotated_at = ?
+       WHERE token_hash = ? AND rotated_at IS NULL AND revoked_at IS NULL`,
     )
       .bind(nowSec, rtHash)
       .run();
@@ -1059,6 +1068,9 @@ oauthRoutes.post("/oauth/token", async (c) => {
 
 // --- RFC 7662 Token Introspection ---
 oauthRoutes.post("/oauth/introspect", async (c) => {
+  const limited = await enforceRateLimit(c, "oauth_introspect", 60, 600);
+  if (limited) return limited;
+
   const params = await parseTokenBody(c.req.raw);
   const basic = parseBasicAuth(c.req.header("Authorization"));
   const clientId = params.client_id ?? basic?.id ?? "";
@@ -1094,7 +1106,8 @@ oauthRoutes.post("/oauth/introspect", async (c) => {
       handle: string;
     }>();
 
-  if (!row) {
+  // Prevent cross-client token introspection leaks.
+  if (!row || row.client_id !== authRes.client.id) {
     return c.json({ active: false }, 200);
   }
 
@@ -1145,19 +1158,30 @@ oauthRoutes.get("/oauth/userinfo", async (c) => {
 
 // --- Revocation (RFC 7009) ---
 oauthRoutes.post("/oauth/revoke", async (c) => {
+  const limited = await enforceRateLimit(c, "oauth_revoke", 60, 600);
+  if (limited) return limited;
+
   const params = await parseTokenBody(c.req.raw);
+  const basic = parseBasicAuth(c.req.header("Authorization"));
+  const clientId = params.client_id ?? basic?.id ?? "";
+  const clientSecret = params.client_secret ?? basic?.secret ?? "";
+
+  const authRes = await authenticateClient(c.env, clientId, clientSecret);
+  if (!authRes.ok) {
+    return c.json({ error: "invalid_client", error_description: authRes.error }, 401);
+  }
+
   const token = params.token ?? "";
   if (token) {
     const tokenHash = await sha256Hex(token);
     const nowSec = Math.floor(Date.now() / 1000);
     await c.env.DB.batch([
-      c.env.DB.prepare(`UPDATE oauth_tokens SET revoked_at = ? WHERE token_hash = ?`).bind(
-        nowSec,
-        tokenHash,
-      ),
       c.env.DB.prepare(
-        `UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE token_hash = ?`,
-      ).bind(nowSec, tokenHash),
+        `UPDATE oauth_tokens SET revoked_at = ? WHERE token_hash = ? AND client_id = ?`,
+      ).bind(nowSec, tokenHash, authRes.client.id),
+      c.env.DB.prepare(
+        `UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND client_id = ?`,
+      ).bind(nowSec, tokenHash, authRes.client.id),
     ]);
   }
   return c.json({ revoked: true }, 200);
@@ -1167,6 +1191,9 @@ oauthRoutes.post("/oauth/revoke", async (c) => {
 oauthRoutes.get("/oauth/authorize", async (_c, next) => {
   await next();
 });
-oauthRoutes.get("/oauth/demo", async (_c, next) => {
+oauthRoutes.get("/oauth/demo", async (c, next) => {
+  if (!isDevLoginEnabled(c.env)) {
+    return c.json({ error: "Not found" }, 404);
+  }
   await next();
 });

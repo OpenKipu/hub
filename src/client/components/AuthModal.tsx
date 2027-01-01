@@ -316,7 +316,7 @@ export function AuthModal({
               <input
                 className="field-input"
                 required
-                placeholder="munay"
+                placeholder="your-handle"
                 value={handle}
                 onChange={(e) => setHandle(e.target.value)}
               />
@@ -325,7 +325,7 @@ export function AuthModal({
               <label className="field-label">Display Name (optional)</label>
               <input
                 className="field-input"
-                placeholder="Munay"
+                placeholder="Your Name"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
               />

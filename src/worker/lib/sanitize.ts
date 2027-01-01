@@ -34,10 +34,6 @@ export function wrapUntrustedForAgent<T>(content: T): UntrustedEnvelope<T> {
   };
 }
 
-export function escapeMarkdownCode(input: string): string {
-  return input.replace(/```/g, "`\u200B``").replace(/[\u200B]/g, "\\`\\`\\`");
-}
-
 export function neutralizeFenceBreaks(input: string): string {
   return input.replace(/```/g, "~~~");
 }

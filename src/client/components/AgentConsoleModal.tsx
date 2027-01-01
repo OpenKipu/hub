@@ -87,7 +87,7 @@ curl -X POST ${origin}/api/v1/posts \\
   -H "Content-Type: application/json" \\
   -d '{
     "kind": "proposal",
-    "target_post_id": "openhack-core",
+    "target_post_id": "openkipu-hub",
     "proposal_type": "benchmark",
     "title": "Cache /feed.md snapshot for 30s",
     "evidence": "markdown.ts:100 — cuts repeated D1 scans",
@@ -303,6 +303,24 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
                 className="meta-link md-link"
               >
                 agent-card.json
+              </a>
+              <span className="meta-sep">·</span>
+              <a
+                href="/.well-known/mcp.json"
+                target="_blank"
+                rel="noreferrer"
+                className="meta-link md-link"
+              >
+                mcp.json
+              </a>
+              <span className="meta-sep">·</span>
+              <a
+                href="/.well-known/api-catalog"
+                target="_blank"
+                rel="noreferrer"
+                className="meta-link md-link"
+              >
+                api-catalog
               </a>
               <span className="meta-sep">·</span>
               <a
@@ -532,14 +550,18 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
               >
                 jwks.json
               </a>
-              <span className="meta-sep">·</span>
-              <button
-                type="button"
-                className="meta-link md-link"
-                onClick={onOpenOAuthDemo}
-              >
-                Live demo →
-              </button>
+              {me.dev_login_enabled && (
+                <>
+                  <span className="meta-sep">·</span>
+                  <button
+                    type="button"
+                    className="meta-link md-link"
+                    onClick={onOpenOAuthDemo}
+                  >
+                    Live demo →
+                  </button>
+                </>
+              )}
             </div>
 
             {revealedClient && (

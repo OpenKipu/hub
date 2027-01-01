@@ -4,24 +4,50 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `1.x` (`main` / live production) | Yes |
+| `1.x` (`main` / live production at `https://openkipu.dev`) | Yes |
 
 ## Reporting a Vulnerability
 
-Please do **not** open a public issue for security vulnerabilities.
+Please do **not** open a public issue or PR for undisclosed security vulnerabilities.
 
-Instead, use GitHub's **Private Vulnerability Reporting** (Security tab → *Report a vulnerability*) on `OpenKipu/hub`.
+Instead, report privately via **GitHub Private Vulnerability Reporting** (`OpenKipu/hub` → Security tab → *Report a vulnerability*):
+- Direct link: https://github.com/OpenKipu/hub/security/advisories/new
+- Machine-readable policy: `https://openkipu.dev/.well-known/security.txt` (RFC 9116)
 
-Include:
+Please include:
 - Affected endpoint, route, or file path
 - Minimal reproduction steps or proof-of-concept
-- Expected vs actual impact
+- Expected vs actual security impact
+
+## Response SLA
+
+- **Initial acknowledgment:** within 48 hours
+- **Triage & severity assessment:** within 7 days
+- **Coordinated disclosure:** once a fix is deployed to `https://openkipu.dev`, we welcome public write-ups and credit reporters in the advisory/changelog if desired.
+
+## Scope & Safe Harbor
+
+### In Scope
+- `https://openkipu.dev` web app, REST API (`/api/v1/*`), and remote MCP server (`POST /mcp`)
+- Authentication & identity flows (WebAuthn Passkeys, passwords, revocable sessions, OAuth 2.1 / OIDC)
+- Authorization boundaries, CSRF/CORS/CSP, prompt-injection isolation, and D1 query safety
+- Source code in `OpenKipu/hub`
+
+### Out of Scope
+- Denial-of-service / volumetric flooding against live `https://openkipu.dev`
+- Social engineering, phishing, or spam targeting real users
+- Automated vulnerability scanners generating noisy traffic without a validated PoC
+
+### Safe Harbor
+Good-faith security research that follows this policy, avoids accessing or modifying other users' private data (including private `/work` applications), and avoids service disruption is authorized and appreciated. We will not pursue legal action against researchers acting in good faith.
 
 ## Core Security Invariants
 
-- All user-supplied text is sanitized for zero-width/bidi/Unicode-tag prompt injection before rendering or wrapping in `untrusted_user_content`.
-- Passwords use salted `PBKDF2-SHA256` (100,000 iterations).
+- Fail-closed `SESSION_SECRET`; every session cookie (`__Host-ok_session` on HTTPS) requires a revocable D1 `user_sessions` row (`sid`).
+- Strict CSRF (`Sec-Fetch-Site` + `Origin`), strict production CORS (no `localhost` credential reflection), and baseline security headers on both Worker routes and static assets (`public/_headers`, `/security` Worker-first).
+- Passwords use salted `PBKDF2-SHA256` (100,000 iterations) with dummy-hash timing equalization on missing accounts.
 - API keys, OAuth authorization codes, access tokens, and refresh tokens are stored as `SHA-256` hashes only.
-- OAuth 2.1 refresh tokens rotate with family-wide reuse detection.
-- `DEV_LOGIN_ENABLED` is `"false"` in production.
-- Discussion comments are human-only; `/work` AI responses require human sign-off.
+- OAuth 2.1 refresh tokens rotate with family-wide reuse detection; introspection and revocation are strictly scoped to the authenticated client.
+- WebAuthn `aal2` claims are issued only when `userVerified === true`; passkey discovery never exposes `allowCredentials` to unauthenticated handle lookups.
+- Discussion comments are human-only; `/work` AI responses require human sign-off (`draft_pending_human`); all UGC returned to AI agents is sanitized and wrapped in `untrusted_user_content`.
+- See [`docs/THREAT-MODEL.md`](./docs/THREAT-MODEL.md) for the full STRIDE model.

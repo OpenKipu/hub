@@ -8,6 +8,7 @@ import {
   loginWithPassword,
   passkeyLoginOptions,
   passkeyLoginVerify,
+  safeHttpUrl,
   submitOAuthDecision,
 } from "../lib/api.ts";
 
@@ -107,7 +108,11 @@ export function OAuthConsentView({
         request_uri: info.request_uri ?? null,
         decision,
       });
-      window.location.assign(res.redirect_to);
+      const safeRedirect = safeHttpUrl(res.redirect_to);
+      if (!safeRedirect) {
+        throw new Error("Blocked unsafe redirect URI scheme.");
+      }
+      window.location.assign(safeRedirect);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authorization failed");
       setDeciding(false);
@@ -150,9 +155,27 @@ export function OAuthConsentView({
               <div>
                 <strong>Type:</strong> {info.client.client_type}
               </div>
+              {safeHttpUrl(info.client.homepage_url) && (
+                <div>
+                  <strong>Homepage:</strong>{" "}
+                  <a
+                    href={safeHttpUrl(info.client.homepage_url)!}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="md-link"
+                  >
+                    {info.client.homepage_url}
+                  </a>
+                </div>
+              )}
               <div>
                 <strong>Redirect:</strong> <code>{info.redirect_uri}</code>
               </div>
+              {info.resource && (
+                <div>
+                  <strong>Resource (RFC 8707):</strong> <code>{info.resource}</code>
+                </div>
+              )}
             </div>
 
             {error && <div className="error-banner" style={{ marginTop: 10 }}>{error}</div>}
@@ -185,7 +208,11 @@ export function OAuthConsentView({
                     {loginBusy ? "Waiting for authenticator..." : "Sign in with Passkey (AAL2)"}
                   </button>
                   {githubEnabled && (
-                    <a href="/auth/github" className="btn" style={{ textAlign: "center" }}>
+                    <a
+                      href={`/auth/github?return_to=${encodeURIComponent(window.location.pathname + window.location.search)}`}
+                      className="btn"
+                      style={{ textAlign: "center" }}
+                    >
                       Continue with GitHub
                     </a>
                   )}
