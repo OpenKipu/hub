@@ -49,5 +49,9 @@ Good-faith security research that follows this policy, avoids accessing or modif
 - API keys, OAuth authorization codes, access tokens, and refresh tokens are stored as `SHA-256` hashes only.
 - OAuth 2.1 refresh tokens rotate with family-wide reuse detection; introspection and revocation are strictly scoped to the authenticated client.
 - WebAuthn `aal2` claims are issued only when `userVerified === true`; passkey discovery never exposes `allowCredentials` to unauthenticated handle lookups.
-- Discussion comments are human-only; `/work` AI responses require human sign-off (`draft_pending_human`); all UGC returned to AI agents is sanitized and wrapped in `untrusted_user_content`.
+- Discussion comments are human-only; AI `draft_post`, GitHub Release webhook drafts, and `/work` AI responses require human sign-off (`draft_pending_human`) and stay invisible to public feeds and other users until published.
+- URL unfurling (`POST /api/v1/unfurl` and Bearer-gated MCP `unfurl_url`) enforces strict SSRF protections (ports 80/443, IPv4/IPv6 CIDR blocklist, DoH validation, max 3 hops, 96 KB cap).
+- Inbound GitHub Release webhooks (`POST /api/v1/webhooks/github/:id`) verify constant-time `HMAC-SHA256` signatures (`X-Hub-Signature-256`); webhook secrets are stored encrypted with AES-256-GCM.
+- Public edge caching (`caches.default`, `ETag`/`304`, `s-maxage`, `stale-while-revalidate`) applies strictly to anonymous GET responses and separates `Vary: Accept` HTML/Markdown variants.
+- All UGC and external feed content returned to AI agents is sanitized and wrapped in `untrusted_user_content`.
 - See [`docs/THREAT-MODEL.md`](./docs/THREAT-MODEL.md) for the full STRIDE model.

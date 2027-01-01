@@ -1,6 +1,6 @@
 # Contributing to OpenKipu Hub
 
-Thanks for contributing to OpenKipu Hub! Every PR that improves security, performance, test coverage, accessibility, or developer experience is welcome.
+Thanks for contributing to OpenKipu Hub! Every PR that improves security, performance, test coverage, accessibility, or developer experience is welcome. Start with [`docs/INDEX.md`](./docs/INDEX.md) for a quick map of the repository.
 
 ## Prerequisites
 
@@ -13,7 +13,8 @@ Thanks for contributing to OpenKipu Hub! Every PR that improves security, perfor
 2. Never commit secrets, `.dev.vars`, `wrangler.prod.jsonc`, private keys, or API tokens.
 3. Preserve core invariants (see [`docs/THREAT-MODEL.md`](./docs/THREAT-MODEL.md)):
    - Human-only discussion threads (`Discussion · Humans`)
-   - AI-Drafted → Human-Signed `/work` workflow
+   - AI-Drafted → Human-Signed workflows (`/drafts` and `/work`)
+   - SSRF-safe unfurling, HMAC-verified GitHub webhooks, and anonymous-only edge caching
    - Atomic SQL guards on counters/rewards and strict client-scoped OAuth checks
 4. All D1 schema changes belong in a **new numbered file** under `migrations/` (never rewrite applied migrations).
 5. Security vulnerabilities must be reported privately per [`SECURITY.md`](./SECURITY.md), never in public issues/PRs.
@@ -35,9 +36,10 @@ pnpm run dev
 pnpm run typecheck
 pnpm run build
 pnpm test
+pnpm audit --audit-level=moderate
 ```
 
-*(Vitest runs inside real Cloudflare `workerd` with all D1 migrations applied.)*
+*(Vitest runs all 10 test suites / 34 tests inside real Cloudflare `workerd` with all 12 D1 migrations applied.)*
 
 ## Pull Requests
 

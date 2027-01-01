@@ -574,6 +574,43 @@ seoRoutes.get("/openapi.json", (c) => {
           get: { summary: "Live Open-Source Index (SPDX/OSI, OpenSSF Scorecard, releases, AI policies)", responses: { "200": { description: "OSS projects" } } },
           post: { summary: "Index a GitHub repository", security: [{ bearerAuth: [] }], responses: { "201": { description: "Indexed" } } },
         },
+        "/api/v1/oss/{slug}": {
+          get: { summary: "Get single indexed OSS project record", parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OSS project" }, "404": { description: "Not found" } } },
+        },
+        "/api/v1/wire": {
+          get: {
+            summary: "Cross-source corroborated developer wire combining 51 official feeds and Hub posts",
+            parameters: [
+              { name: "topic", in: "query", schema: { type: "string", enum: ["all", "ai", "languages", "engineering", "security", "oss_releases", "community"] } },
+              { name: "sort", in: "query", schema: { type: "string", enum: ["trending", "latest"] } },
+              { name: "since", in: "query", schema: { type: "integer", description: "Unix timestamp for delta sync" } },
+              { name: "min_corroboration", in: "query", schema: { type: "integer" } },
+              { name: "limit", in: "query", schema: { type: "integer" } },
+            ],
+            responses: { "200": { description: "Wire response (edge-cached, ETag/304)" } },
+          },
+        },
+        "/wire.ndjson": {
+          get: { summary: "Incremental NDJSON/JSONL delta stream for AI agents, Python, CrewAI, and n8n", responses: { "200": { description: "application/x-ndjson stream" } } },
+        },
+        "/briefing/today.json": {
+          get: { summary: "Daily developer briefing with corroborated stories and attribution citations", responses: { "200": { description: "Daily briefing JSON" } } },
+        },
+        "/briefing/today.md": {
+          get: { summary: "Daily developer briefing in Markdown (x-markdown-tokens, YouTube-ready citations)", responses: { "200": { description: "Daily briefing Markdown" } } },
+        },
+        "/briefing/weekly.md": {
+          get: { summary: "Weekly developer briefing in Markdown", responses: { "200": { description: "Weekly briefing Markdown" } } },
+        },
+        "/rss/topic/{topic}.xml": {
+          get: { summary: "Topic RSS 2.0 feed with WebSub rel=hub", parameters: [{ name: "topic", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "RSS XML" } } },
+        },
+        "/feed/topic/{topic}.json": {
+          get: { summary: "Topic JSON Feed 1.1 with corroboration metadata", parameters: [{ name: "topic", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "JSON Feed 1.1" } } },
+        },
+        "/opml.xml": {
+          get: { summary: "OPML 2.0 export of all 51 enabled primary feeds", responses: { "200": { description: "OPML XML" } } },
+        },
         "/api/v1/users/{handle}": {
           get: { summary: "Public verifiable developer Proof-of-Work CV profile", parameters: [{ name: "handle", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Developer profile" } } },
         },
