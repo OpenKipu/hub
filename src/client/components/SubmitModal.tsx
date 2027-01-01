@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AI_WELCOME_OPTIONS } from "../../shared/brand.ts";
 import type { PostKind, PostSummary, ProposalType } from "../../shared/types.ts";
-import { createPost } from "../lib/api.ts";
+import { createPost, unfurlUrl } from "../lib/api.ts";
 
 interface SubmitModalProps {
   projects: PostSummary[];
@@ -41,6 +41,36 @@ export function SubmitModal({
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [unfurlInput, setUnfurlInput] = useState("");
+  const [unfurling, setUnfurling] = useState(false);
+  const [dupThread, setDupThread] = useState<{ id: string; title: string } | null>(null);
+
+  async function handleUnfurl() {
+    const raw = unfurlInput.trim();
+    if (!raw) return;
+    setError(null);
+    setDupThread(null);
+    setUnfurling(true);
+    try {
+      const info = await unfurlUrl(raw);
+      if (info.existing_post_id && info.existing_post_title) {
+        setDupThread({ id: info.existing_post_id, title: info.existing_post_title });
+      }
+      setKind(info.suggested_kind === "build" ? "build" : "news");
+      if (info.title) setTitle(info.title);
+      if (info.repo_url) setRepoUrl(info.repo_url);
+      if (info.homepage_url) setUrl(info.homepage_url);
+      else if (!info.repo_url) setUrl(info.url);
+      if (info.license) setLicense(info.license);
+      if (info.stack.length > 0) setStack(info.stack.join(", "));
+      if (info.tags.length > 0) setTags(info.tags.join(", "));
+      if (info.description && !body.trim()) setBody(info.description);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not auto-fill URL");
+    } finally {
+      setUnfurling(false);
+    }
+  }
 
   function toggleTask(task: string) {
     setAiWelcome((prev) =>
@@ -113,6 +143,43 @@ export function SubmitModal({
         </div>
 
         {error && <div className="error-banner">{error}</div>}
+
+        <div
+          className="composer-row"
+          style={{
+            marginBottom: 12,
+            padding: "8px 10px",
+            border: "1px solid var(--border)",
+            borderRadius: 4,
+            background: "var(--bg)",
+          }}
+        >
+          <input
+            type="url"
+            className="field-input"
+            style={{ flex: 1, minWidth: 180 }}
+            placeholder="Paste GitHub repo or article URL to auto-fill…"
+            value={unfurlInput}
+            onChange={(e) => setUnfurlInput(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={unfurling || !unfurlInput.trim()}
+            onClick={handleUnfurl}
+          >
+            {unfurling ? "Fetching…" : "⚡ Auto-Fill"}
+          </button>
+        </div>
+
+        {dupThread && (
+          <div className="error-banner" style={{ marginBottom: 10 }}>
+            This URL is already being discussed:{" "}
+            <a href={`/p/${encodeURIComponent(dupThread.id)}`} className="md-link">
+              {dupThread.title} →
+            </a>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit}>
           <div className="field-group">

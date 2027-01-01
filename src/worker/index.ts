@@ -2,19 +2,25 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { APP_NAME, APP_VERSION } from "../shared/brand.ts";
 import { resolveActor, type AppEnv } from "./lib/auth.ts";
+import { maybeRunOpportunisticRadarSync, pollDueRadarFeeds } from "./lib/feeds.ts";
 import {
   maybeRunOpportunisticMaintenance,
   runMaintenanceCleanup,
 } from "./lib/maintenance.ts";
-import { isTrustedBrowserOrigin } from "./lib/origin.ts";
+import { syncStaleOssProjects } from "./lib/oss.ts";
+import { isLocalHostUrl, isTrustedBrowserOrigin } from "./lib/origin.ts";
 import { agentRoutes } from "./routes/agents.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { commentRoutes } from "./routes/comments.ts";
+import { draftRoutes } from "./routes/drafts.ts";
 import { markdownRoutes } from "./routes/markdown.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { oauthRoutes } from "./routes/oauth.ts";
+import { ossRoutes } from "./routes/oss.ts";
 import { passkeyRoutes } from "./routes/passkeys.ts";
 import { postRoutes } from "./routes/posts.ts";
+import { profileRoutes } from "./routes/profiles.ts";
+import { radarRoutes } from "./routes/radar.ts";
 import { seoRoutes } from "./routes/seo.ts";
 import { voteRoutes } from "./routes/votes.ts";
 import { workRoutes } from "./routes/work.ts";
@@ -95,6 +101,14 @@ app.use("/api/*", async (c, next) => {
 // CSRF defense-in-depth on cookie-authenticated mutations (/api/* and /auth/*)
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const csrfGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
+  // Inbound GitHub release webhooks use HMAC-SHA256 verification instead of cookies.
+  if (
+    c.req.method === "POST" &&
+    /^\/api\/v1\/webhooks\/github\/[^/]+$/.test(c.req.path)
+  ) {
+    await next();
+    return;
+  }
   if (MUTATING_METHODS.has(c.req.method)) {
     const authHeader = c.req.header("Authorization") ?? "";
     const usesBearer = authHeader.toLowerCase().startsWith("bearer ");
@@ -184,6 +198,10 @@ app.route("/api/v1", commentRoutes);
 app.route("/api/v1", voteRoutes);
 app.route("/api/v1", agentRoutes);
 app.route("/api/v1", workRoutes);
+app.route("/api/v1", draftRoutes);
+app.route("/", radarRoutes);
+app.route("/", ossRoutes);
+app.route("/", profileRoutes);
 app.route("/", markdownRoutes);
 app.route("/", mcpRoutes);
 app.route("/", seoRoutes);
@@ -200,9 +218,18 @@ app.all("*", async (c) => {
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     ctx.waitUntil(maybeRunOpportunisticMaintenance(env).catch(() => {}));
+    if (!isLocalHostUrl(request.url)) {
+      ctx.waitUntil(maybeRunOpportunisticRadarSync(env).catch(() => {}));
+    }
     return Promise.resolve(app.fetch(request, env, ctx));
   },
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
-    ctx.waitUntil(runMaintenanceCleanup(env));
+    ctx.waitUntil(
+      (async () => {
+        await runMaintenanceCleanup(env);
+        await pollDueRadarFeeds(env, 6);
+        await syncStaleOssProjects(env, 2);
+      })().catch(() => {}),
+    );
   },
 } satisfies ExportedHandler<Env>;

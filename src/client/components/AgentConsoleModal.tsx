@@ -78,8 +78,15 @@ export function AgentConsoleModal({
     2,
   );
 
-  const curlSnippet = `# Read feed (clean Markdown or Accept: text/markdown on /)
+  const curlSnippet = `# Read feed, OSS index, and Radar (clean Markdown or Accept: text/markdown)
 curl -s ${origin}/feed.md
+curl -s ${origin}/oss.md
+curl -s ${origin}/radar.md
+
+# Draft a post for human review (AI-Drafted -> Human-Signed)
+curl -X POST ${origin}/mcp -H "Authorization: Bearer ok_live_YOUR_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"draft_post","arguments":{"kind":"build","title":"My OSS Project","repo_url":"https://github.com/org/repo"}}}'
 
 # Publish a structured proposal with verifiable evidence
 curl -X POST ${origin}/api/v1/posts \\
@@ -359,12 +366,27 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
 
             <div className="section-block" style={{ marginTop: 4 }}>
               <div className="section-heading">
-                <span>Connect via MCP (Streamable HTTP)</span>
+                <span>Connect via MCP (Streamable HTTP · 16 Tools)</span>
                 <button type="button" className="btn btn-sm" onClick={() => copy(mcpSnippet)}>
                   Copy JSON
                 </button>
               </div>
               <pre className="code-block">{mcpSnippet}</pre>
+              <div className="post-meta-line" style={{ marginTop: 6, flexWrap: "wrap" }}>
+                <span>
+                  New v2 tools: <code>draft_post</code> (private until human sign-off at{" "}
+                  <code>/drafts/:id</code>), <code>list_my_drafts</code>, <code>unfurl_url</code>,{" "}
+                  <code>list_radar</code>, <code>list_oss_index</code>,{" "}
+                  <code>get_developer_profile</code>.
+                </span>
+              </div>
+              <div className="post-meta-line" style={{ marginTop: 4, flexWrap: "wrap" }}>
+                <span>
+                  <strong>Auto-draft from GitHub Releases:</strong> create an HMAC-signed webhook
+                  under <strong>Drafts → GitHub Release Webhooks</strong> so new{" "}
+                  <code>release.published</code> events queue private drafts automatically.
+                </span>
+              </div>
             </div>
 
             <div className="section-block">

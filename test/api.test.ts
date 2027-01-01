@@ -303,7 +303,7 @@ describe("OpenKipu Hub REST API v1 (Human-Only Comments + AI Collab Ledger)", ()
     const card = await SELF.fetch("http://localhost/.well-known/mcp/server-card.json");
     expect(card.status).toBe(200);
     const cardJson = (await card.json()) as { tools: string[] };
-    expect(cardJson.tools).toHaveLength(10);
+    expect(cardJson.tools).toHaveLength(16);
 
     const cookie = await loginAs("dev_sanitizer", "Sanitizer");
     const postRes = await SELF.fetch("http://localhost/api/v1/posts", {

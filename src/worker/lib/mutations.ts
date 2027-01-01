@@ -1,5 +1,5 @@
 import { AGENT_LIMITS } from "../../shared/brand.ts";
-import type { AiCollabNode, CommentNode, PostSummary } from "../../shared/types.ts";
+import type { AiCollabNode, CommentNode, PostSourceKind, PostSummary } from "../../shared/types.ts";
 import {
   createAiCollabSchema,
   createCommentSchema,
@@ -11,6 +11,7 @@ import { hasScope, type AuthActor } from "./auth.ts";
 import { randomId, sha256Hex } from "./crypto.ts";
 import { queryPostDetail, recomputePostParticipants } from "./db.ts";
 import { sanitizeOptionalText, sanitizeText } from "./sanitize.ts";
+import { hashNormalizedUrl } from "./urls.ts";
 
 export interface MutationError {
   ok: false;
@@ -124,15 +125,28 @@ export async function createPostForActor(
   env: Env,
   actor: AuthActor,
   rawInput: unknown,
+  opts?: { asDraft?: boolean; sourceKind?: PostSourceKind },
 ): Promise<CreatePostSuccess | MutationError> {
   const parsed = createPostSchema.safeParse(rawInput);
   if (!parsed.success) {
     return { ok: false, status: 400, error: formatZodError(parsed.error) };
   }
 
+  const asDraft = Boolean(opts?.asDraft);
+  const sourceKind: PostSourceKind =
+    opts?.sourceKind ?? (asDraft ? "ai_draft" : "human");
   const data = parsed.data;
-  const requiredScope = data.kind === "proposal" ? "proposals:write" : "posts:write";
-  if (!hasScope(actor, requiredScope)) {
+  const requiredScope = asDraft
+    ? "drafts:write"
+    : data.kind === "proposal"
+      ? "proposals:write"
+      : "posts:write";
+  const scopeOk = asDraft
+    ? hasScope(actor, "drafts:write") ||
+      hasScope(actor, "posts:write") ||
+      hasScope(actor, "proposals:write")
+    : hasScope(actor, requiredScope);
+  if (!scopeOk) {
     return {
       ok: false,
       status: 403,
@@ -166,12 +180,12 @@ export async function createPostForActor(
   const slop = evaluateAntiSlop({
     body: `${title}\n${body}`,
     evidence,
-    actorType: actor.actor_type,
+    actorType: asDraft ? "human" : actor.actor_type,
     kind: data.kind,
   });
 
   if (!slop.ok) {
-    if (actor.agent_id) {
+    if (actor.agent_id && !asDraft) {
       await env.DB.prepare(`UPDATE agents SET slop_flags = slop_flags + 1 WHERE id = ?`)
         .bind(actor.agent_id)
         .run();
@@ -179,18 +193,56 @@ export async function createPostForActor(
     return { ok: false, status: 422, error: slop.reason ?? "Rejected by anti-slop filter" };
   }
 
-  const uniqueOk = await checkAndRecordContentHash(
-    env,
-    "post",
-    actor.user_id,
-    `${title}\n${body}`,
-  );
-  if (!uniqueOk) {
-    return {
-      ok: false,
-      status: 409,
-      error: "Duplicate content detected within the last 24h.",
-    };
+  // Canonical URL normalization & dedupe
+  let normalizedUrl: string | null = null;
+  let normalizedUrlHash: string | null = null;
+  const canonicalCandidate = data.url ?? data.repo_url;
+  if (canonicalCandidate) {
+    try {
+      const h = await hashNormalizedUrl(canonicalCandidate);
+      normalizedUrl = h.normalized;
+      normalizedUrlHash = h.hash;
+    } catch {
+      // ignore if malformed (Zod already validated)
+    }
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  if (!asDraft) {
+    const uniqueOk = await checkAndRecordContentHash(
+      env,
+      "post",
+      actor.user_id,
+      `${title}\n${body}`,
+    );
+    if (!uniqueOk) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Duplicate content detected within the last 24h.",
+      };
+    }
+
+    if (normalizedUrlHash && data.kind !== "proposal") {
+      const ninetyDaysAgo = nowSec - 90 * 86400;
+      const existingUrl = await env.DB.prepare(
+        `SELECT id, title, human_points, comment_count FROM posts
+         WHERE normalized_url_hash = ? AND status = 'published' AND merged_into_post_id IS NULL
+           AND created_at >= ?
+         ORDER BY human_points DESC LIMIT 1`,
+      )
+        .bind(normalizedUrlHash, ninetyDaysAgo)
+        .first<{ id: string; title: string; human_points: number; comment_count: number }>();
+
+      if (existingUrl && (existingUrl.human_points >= 5 || existingUrl.comment_count >= 2)) {
+        return {
+          ok: false,
+          status: 409,
+          error: `This URL is already being discussed in thread '${existingUrl.id}' (${existingUrl.title}). Join the existing conversation instead of creating a duplicate.`,
+        };
+      }
+    }
   }
 
   if (data.target_post_id) {
@@ -206,7 +258,10 @@ export async function createPostForActor(
     }
   }
 
-  const id = randomId(data.kind === "proposal" ? "prop" : data.kind === "build" ? "oss" : "p", 5);
+  const id = randomId(
+    asDraft ? "dft" : data.kind === "proposal" ? "prop" : data.kind === "build" ? "oss" : "p",
+    5,
+  );
   const proposalStatus = data.kind === "proposal" ? "open" : null;
   const proofScore = computeProofScore({
     url: data.url,
@@ -215,15 +270,17 @@ export async function createPostForActor(
     evidence,
     proposal_status: proposalStatus,
   });
-  const nowSec = Math.floor(Date.now() / 1000);
+  const status = asDraft ? "draft_pending_human" : "published";
+  const approvedAt = !asDraft && actor.actor_type === "human" ? nowSec : null;
 
   await env.DB.prepare(
     `INSERT INTO posts (
        id, kind, title, url, repo_url, body, tags, license, stack, ai_welcome,
        target_post_id, proposal_type, evidence, proposal_status,
        author_user_id, author_agent_id, actor_type,
-       human_points, ai_reviews_count, comment_count, unique_participants, proof_score, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1, ?, ?)`,
+       human_points, ai_reviews_count, comment_count, unique_participants, proof_score,
+       status, normalized_url, normalized_url_hash, source_kind, human_approved_at, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -243,8 +300,13 @@ export async function createPostForActor(
       actor.user_id,
       actor.agent_id,
       actor.actor_type,
-      actor.actor_type === "human" ? 1 : 0,
+      actor.actor_type === "human" && !asDraft ? 1 : 0,
       proofScore,
+      status,
+      normalizedUrl,
+      normalizedUrlHash,
+      sourceKind,
+      approvedAt,
       nowSec,
     )
     .run();

@@ -3,18 +3,29 @@ import type {
   AgentProfile,
   AiCollabNode,
   CommentNode,
+  ContributionKind,
+  DeveloperProfileResponse,
   FeedResponse,
   FeedSort,
   FeedTab,
+  GitHubWebhookSummary,
   MeResponse,
   OAuthAuthorizeInfo,
   OAuthClientSummary,
   OAuthClientType,
+  OssAiPolicy,
+  OssCategory,
+  OssMaturity,
+  OssProjectSummary,
   PasskeySummary,
   PostDetail,
   PostSummary,
   ProposalStatus,
+  RadarCategory,
+  RadarFeedSummary,
+  RadarItemSummary,
   SecurityOverviewResponse,
+  UnfurlResult,
   WorkInboxResponse,
   WorkListingDetail,
   WorkListingStatus,
@@ -501,4 +512,133 @@ export function getDomain(url: string | null | undefined): string | null {
 
 export function plural(count: number, singular: string, pluralForm?: string): string {
   return `${count} ${count === 1 ? singular : (pluralForm ?? `${singular}s`)}`;
+}
+
+// --- OpenKipu Hub v2 API Helpers ---
+
+export function unfurlUrl(url: string): Promise<UnfurlResult> {
+  return requestJson<UnfurlResult>("/api/v1/unfurl", {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  });
+}
+
+export function fetchDrafts(): Promise<{ items: PostSummary[] }> {
+  return requestJson<{ items: PostSummary[] }>("/api/v1/drafts");
+}
+
+export function fetchDraft(id: string): Promise<{ draft: PostSummary }> {
+  return requestJson<{ draft: PostSummary }>(`/api/v1/drafts/${encodeURIComponent(id)}`);
+}
+
+export function updateDraft(id: string, payload: Record<string, unknown>) {
+  return requestJson<{ draft: PostSummary }>(`/api/v1/drafts/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function publishDraft(id: string) {
+  return requestJson<{ post: PostSummary }>(
+    `/api/v1/drafts/${encodeURIComponent(id)}/publish`,
+    { method: "POST" },
+  );
+}
+
+export function deleteDraft(id: string) {
+  return requestJson<{ ok: boolean }>(`/api/v1/drafts/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchGithubWebhooks() {
+  return requestJson<{ items: GitHubWebhookSummary[] }>("/api/v1/webhooks/github");
+}
+
+export function createGithubWebhook(payload: {
+  repo_full_name: string;
+  include_prereleases?: boolean;
+}) {
+  return requestJson<{ webhook: GitHubWebhookSummary; webhook_secret: string }>(
+    "/api/v1/webhooks/github",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function deleteGithubWebhook(id: string) {
+  return requestJson<{ ok: boolean }>(`/api/v1/webhooks/github/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchRadar(params: {
+  category?: "all" | RadarCategory;
+  q?: string;
+}): Promise<{ items: RadarItemSummary[]; feeds: RadarFeedSummary[] }> {
+  const qs = new URLSearchParams();
+  if (params.category) qs.set("category", params.category);
+  if (params.q) qs.set("q", params.q);
+  return requestJson<{ items: RadarItemSummary[]; feeds: RadarFeedSummary[] }>(
+    `/api/v1/radar?${qs.toString()}`,
+  );
+}
+
+export function promoteRadarItem(id: string) {
+  return requestJson<{ post: PostSummary; already_promoted: boolean }>(
+    `/api/v1/radar/${encodeURIComponent(id)}/promote`,
+    { method: "POST" },
+  );
+}
+
+export function fetchOssProjects(params: {
+  category?: "all" | OssCategory;
+  maturity?: "all" | OssMaturity;
+  osi_only?: boolean;
+  q?: string;
+}): Promise<{ items: OssProjectSummary[]; total: number }> {
+  const qs = new URLSearchParams();
+  if (params.category) qs.set("category", params.category);
+  if (params.maturity) qs.set("maturity", params.maturity);
+  if (params.osi_only) qs.set("osi_only", "true");
+  if (params.q) qs.set("q", params.q);
+  return requestJson<{ items: OssProjectSummary[]; total: number }>(
+    `/api/v1/oss?${qs.toString()}`,
+  );
+}
+
+export function submitOssProject(payload: {
+  repo_url: string;
+  category: OssCategory;
+  maturity?: OssMaturity;
+  ai_policy_status?: OssAiPolicy;
+  onboarding_notes?: string;
+}) {
+  return requestJson<{ project: OssProjectSummary; updated: boolean }>("/api/v1/oss", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchDeveloperProfile(handle: string): Promise<DeveloperProfileResponse> {
+  return requestJson<DeveloperProfileResponse>(
+    `/api/v1/users/${encodeURIComponent(handle)}`,
+  );
+}
+
+export function verifyContribution(payload: {
+  pr_url: string;
+  contribution_kind?: ContributionKind;
+  summary?: string;
+}) {
+  return requestJson<{ ok: boolean; contribution: unknown }>(
+    "/api/v1/me/contributions/verify",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function deleteContribution(id: string) {
+  return requestJson<{ ok: boolean }>(
+    `/api/v1/me/contributions/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
 }

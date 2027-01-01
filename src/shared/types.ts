@@ -1,4 +1,18 @@
 export type PostKind = "build" | "proposal" | "news" | "talk";
+export type PostStatus = "draft_pending_human" | "published" | "archived";
+export type PostSourceKind = "human" | "ai_draft" | "radar_promoted" | "github_release";
+export type ExternalDiscussionPlatform = "hackernews" | "lobsters" | "github";
+
+export interface ExternalDiscussionNode {
+  id: string;
+  platform: ExternalDiscussionPlatform;
+  external_id: string;
+  external_url: string;
+  title: string;
+  score: number | null;
+  comments_count: number | null;
+  synced_at: number;
+}
 export type ProposalType =
   | "feature"
   | "bug"
@@ -65,6 +79,11 @@ export interface PostSummary {
   top_score: number;
   hot_score: number;
   created_at: number;
+  status?: PostStatus;
+  source_kind?: PostSourceKind;
+  human_approved_at?: number | null;
+  normalized_url?: string | null;
+  external_discussions?: ExternalDiscussionNode[];
   user_voted?: boolean;
   can_manage_status?: boolean;
 }
@@ -341,4 +360,136 @@ export interface OAuthUserInfo {
     reputation: number;
     accepted_count: number;
   }>;
+}
+
+// --- OpenKipu Hub v2 Types (Unfurl, Radar, OSS Index, Verifiable CV, GitHub Webhooks) ---
+
+export interface UnfurlResult {
+  url: string;
+  normalized_url: string;
+  normalized_url_hash: string;
+  suggested_kind: PostKind;
+  title: string;
+  description: string;
+  repo_url: string | null;
+  homepage_url: string | null;
+  license: string | null;
+  is_osi_approved: boolean | null;
+  stack: string[];
+  tags: string[];
+  stars: number | null;
+  latest_release_tag: string | null;
+  existing_post_id: string | null;
+  existing_post_title: string | null;
+}
+
+export type RadarCategory = "languages" | "ai" | "engineering" | "oss_releases" | "community";
+
+export interface RadarFeedSummary {
+  id: string;
+  name: string;
+  feed_url: string;
+  site_url: string;
+  category: RadarCategory;
+  last_polled_at: number | null;
+  last_error: string | null;
+}
+
+export interface RadarItemSummary {
+  id: string;
+  feed_id: string;
+  source_name: string;
+  category: RadarCategory;
+  title: string;
+  url: string;
+  normalized_url: string;
+  summary: string;
+  tags: string[];
+  published_at: number;
+  promoted_post_id: string | null;
+}
+
+export type OssCategory =
+  | "ai-agents"
+  | "infrastructure"
+  | "databases"
+  | "devtools"
+  | "security"
+  | "web"
+  | "languages"
+  | "self-hosted";
+export type OssMaturity = "mature" | "emerging";
+export type OssAiPolicy =
+  | "welcomes_ai"
+  | "disclosed_ok"
+  | "human_only"
+  | "closed_prs"
+  | "unknown";
+
+export interface OssProjectSummary {
+  id: string;
+  slug: string;
+  repo_owner: string;
+  repo_name: string;
+  repo_url: string;
+  homepage_url: string | null;
+  tagline: string;
+  category: OssCategory;
+  maturity: OssMaturity;
+  license_spdx: string | null;
+  is_osi_approved: boolean;
+  primary_language: string | null;
+  stack: string[];
+  topics: string[];
+  stars: number;
+  open_issues: number;
+  latest_release_tag: string | null;
+  latest_release_at: number | null;
+  latest_release_url: string | null;
+  scorecard_score: number | null;
+  osv_vuln_count: number | null;
+  has_contributing: boolean;
+  ai_policy_status: OssAiPolicy;
+  ai_policy_url: string | null;
+  onboarding_notes: string;
+  linked_post_id: string | null;
+  last_synced_at: number | null;
+  created_at: number;
+}
+
+export type ContributionKind = "pr" | "security" | "docs" | "test" | "benchmark" | "issue_repro";
+
+export interface VerifiedContributionNode {
+  id: string;
+  user_id: string;
+  repo_full_name: string;
+  pr_number: number;
+  pr_url: string;
+  pr_title: string;
+  contribution_kind: ContributionKind;
+  merged_at: number | null;
+  commit_signed: boolean;
+  verified_via: "github_api" | "openkipu_accepted";
+  summary: string;
+  created_at: number;
+}
+
+export interface DeveloperProfileResponse {
+  user: UserProfile;
+  proof_of_work: ProofOfWorkSnapshot;
+  owned_projects: PostSummary[];
+  accepted_proposals: PostSummary[];
+  supervised_collabs: AiCollabNode[];
+  agents: AgentProfile[];
+  verified_contributions: VerifiedContributionNode[];
+  can_edit: boolean;
+}
+
+export interface GitHubWebhookSummary {
+  id: string;
+  repo_full_name: string;
+  webhook_url: string;
+  include_prereleases: boolean;
+  last_delivery_at: number | null;
+  created_at: number;
 }

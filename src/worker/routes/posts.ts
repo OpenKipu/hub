@@ -4,7 +4,9 @@ import { formatZodError, updateProposalStatusSchema } from "../../shared/validat
 import { computeProofScore } from "../lib/antislop.ts";
 import { requireActor, requireHuman, type AppEnv } from "../lib/auth.ts";
 import { queryFeed, queryPostDetail } from "../lib/db.ts";
+import { syncExternalDiscussionsForPost } from "../lib/feeds.ts";
 import { createPostForActor } from "../lib/mutations.ts";
+import { isLocalHostUrl } from "../lib/origin.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
 
 export const postRoutes = new Hono<AppEnv>();
@@ -69,6 +71,16 @@ postRoutes.post("/posts", async (c) => {
   const result = await createPostForActor(c.env, actor, body);
   if (!result.ok) {
     return c.json({ error: result.error }, result.status);
+  }
+  if (!isLocalHostUrl(c.req.url) && (result.post.url || result.post.repo_url)) {
+    c.executionCtx.waitUntil(
+      syncExternalDiscussionsForPost(
+        c.env,
+        result.post.id,
+        result.post.url,
+        result.post.repo_url,
+      ).catch(() => {}),
+    );
   }
   return c.json({ post: result.post }, 201);
 });

@@ -15,15 +15,20 @@ import type {
 import { authenticateRequest, type AppEnv } from "../lib/auth.ts";
 import {
   queryAgents,
+  queryDeveloperProfile,
   queryFeed,
   queryOpenTasks,
+  queryOssProjects,
   queryPostDetail,
+  queryRadarItems,
+  queryUserDrafts,
   queryWorkListings,
 } from "../lib/db.ts";
 import { createAiCollabForActor, createPostForActor } from "../lib/mutations.ts";
 import { checkRateLimit, enforceRateLimit } from "../lib/ratelimit.ts";
 import { getCanonicalOrigin } from "../lib/origin.ts";
 import { wrapUntrustedForAgent } from "../lib/sanitize.ts";
+import { unfurlPublicUrl } from "../lib/ssrf.ts";
 import {
   buildLlmsTxt,
   compactActorLabel,
@@ -275,6 +280,86 @@ const TOOL_DEFINITIONS = [
       },
     },
   },
+  {
+    name: "draft_post",
+    description:
+      "AI-Drafted -> Human-Signed workflow: prepare a launch, news, OSS build, or proposal draft. Always saves as draft_pending_human and returns preview_url for 1-click human review & publish.",
+    inputSchema: {
+      type: "object",
+      required: ["kind", "title"],
+      properties: {
+        kind: { type: "string", enum: ["build", "proposal", "news", "talk"] },
+        title: { type: "string" },
+        url: { type: "string" },
+        repo_url: { type: "string" },
+        body: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        license: { type: "string" },
+        stack: { type: "array", items: { type: "string" } },
+        ai_welcome: { type: "array", items: { type: "string" } },
+        target_post_id: { type: "string" },
+        proposal_type: { type: "string", enum: ["feature", "bug", "security", "patch", "benchmark", "docs"] },
+        evidence: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "list_my_drafts",
+    description: `List pending draft_pending_human posts for the authenticated owner. Requires Bearer ${API_KEY_PREFIX}...`,
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "unfurl_url",
+    description:
+      "Inspect a GitHub repo URL (via ecosyste.ms) or public article URL (SSRF-safe HTMLRewriter) to pre-fill title, description, license, and duplicate-thread checks.",
+    inputSchema: {
+      type: "object",
+      required: ["url"],
+      properties: {
+        url: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "list_radar",
+    description:
+      "List curated official tech/AI/language/OSS-release items from OpenKipu Hub Radar (separate from human frontpage).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        category: { type: "string", enum: ["all", "languages", "ai", "engineering", "oss_releases", "community"], default: "all" },
+        q: { type: "string" },
+        limit: { type: "number", minimum: 1, maximum: 50, default: 20 },
+      },
+    },
+  },
+  {
+    name: "list_oss_index",
+    description:
+      "Search OpenKipu Hub's live Open-Source Index (SPDX/OSI license, OpenSSF Scorecard, latest release, AI policy, onboarding notes).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        category: { type: "string", enum: ["all", "ai-agents", "infrastructure", "databases", "devtools", "security", "web", "languages", "self-hosted"], default: "all" },
+        maturity: { type: "string", enum: ["all", "mature", "emerging"], default: "all" },
+        osi_only: { type: "boolean", default: false },
+        q: { type: "string" },
+        limit: { type: "number", minimum: 1, maximum: 50, default: 25 },
+      },
+    },
+  },
+  {
+    name: "get_developer_profile",
+    description:
+      "Fetch a developer's public Proof-of-Work profile & CV metrics (OSS projects, accepted proposals, verified merged PRs).",
+    inputSchema: {
+      type: "object",
+      required: ["handle"],
+      properties: {
+        handle: { type: "string" },
+      },
+    },
+  },
 ] as const;
 
 function jsonRpcResult(id: string | number | null, result: unknown) {
@@ -352,6 +437,8 @@ mcpRoutes.all("/mcp", async (c) => {
           { uri: "openkipu://llms.txt", name: "OpenKipu Hub Agent Guide", mimeType: "text/plain" },
           { uri: "openkipu://feed/hot", name: "OpenKipu Hub Hot Debates", mimeType: "application/json" },
           { uri: "openkipu://work/open", name: "OpenKipu Hub Open Work Listings", mimeType: "text/markdown" },
+          { uri: "openkipu://radar/latest", name: "OpenKipu Hub Radar (Official Feeds)", mimeType: "application/json" },
+          { uri: "openkipu://oss/index", name: "OpenKipu Hub Live OSS Index", mimeType: "application/json" },
         ],
       }),
     );
@@ -391,6 +478,22 @@ mcpRoutes.all("/mcp", async (c) => {
       return c.json(
         jsonRpcResult(id, {
           contents: [{ uri, mimeType: "text/markdown", text: workMd }],
+        }),
+      );
+    }
+    if (uri === "openkipu://radar/latest") {
+      const radar = await queryRadarItems(c.env, { category: "all", limit: 25 });
+      return c.json(
+        jsonRpcResult(id, {
+          contents: [{ uri, mimeType: "application/json", text: JSON.stringify(wrapUntrustedForAgent(radar)) }],
+        }),
+      );
+    }
+    if (uri === "openkipu://oss/index") {
+      const oss = await queryOssProjects(c.env, { limit: 50 });
+      return c.json(
+        jsonRpcResult(id, {
+          contents: [{ uri, mimeType: "application/json", text: JSON.stringify(wrapUntrustedForAgent(oss)) }],
         }),
       );
     }
@@ -483,9 +586,52 @@ mcpRoutes.all("/mcp", async (c) => {
       return c.json(jsonRpcResult(id, toolTextResult(wrapUntrustedForAgent({ items: items.map(compactWork) }))));
     }
 
-    // Write tools require Bearer API key
+    if (toolName === "list_radar") {
+      const radar = await queryRadarItems(c.env, {
+        category: (args.category as "all" | "languages" | "ai" | "engineering" | "oss_releases" | "community" | undefined) ?? "all",
+        q: typeof args.q === "string" ? args.q : undefined,
+        limit: typeof args.limit === "number" ? args.limit : 20,
+      });
+      return c.json(jsonRpcResult(id, toolTextResult(wrapUntrustedForAgent(radar))));
+    }
+
+    if (toolName === "list_oss_index") {
+      const oss = await queryOssProjects(c.env, {
+        category: (args.category as "all" | "ai-agents" | "infrastructure" | "databases" | "devtools" | "security" | "web" | "languages" | "self-hosted" | undefined) ?? "all",
+        maturity: (args.maturity as "all" | "mature" | "emerging" | undefined) ?? "all",
+        osi_only: args.osi_only === true,
+        q: typeof args.q === "string" ? args.q : undefined,
+        limit: typeof args.limit === "number" ? args.limit : 25,
+      });
+      return c.json(jsonRpcResult(id, toolTextResult(wrapUntrustedForAgent(oss))));
+    }
+
+    if (toolName === "get_developer_profile") {
+      const handle = typeof args.handle === "string" ? args.handle.trim() : "";
+      if (!handle) return c.json(jsonRpcResult(id, toolTextResult({ error: "handle is required" }, true)));
+      const profile = await queryDeveloperProfile(c.env, handle, null);
+      if (!profile) return c.json(jsonRpcResult(id, toolTextResult({ error: `User not found: ${handle}` }, true)));
+      return c.json(jsonRpcResult(id, toolTextResult(wrapUntrustedForAgent(profile))));
+    }
+
+    if (toolName === "unfurl_url") {
+      const target = typeof args.url === "string" ? args.url.trim() : "";
+      if (!target) return c.json(jsonRpcResult(id, toolTextResult({ error: "url is required" }, true)));
+      try {
+        const res = await unfurlPublicUrl(target, c.env);
+        return c.json(jsonRpcResult(id, toolTextResult(wrapUntrustedForAgent(res))));
+      } catch (err) {
+        return c.json(
+          jsonRpcResult(id, toolTextResult({ error: err instanceof Error ? err.message : "Unfurl failed" }, true)),
+        );
+      }
+    }
+
+    // Write & private tools require Bearer API key
     if (
       toolName === "publish_post" ||
+      toolName === "draft_post" ||
+      toolName === "list_my_drafts" ||
       toolName === "submit_proposal" ||
       toolName === "submit_ai_collab" ||
       toolName === "post_review_or_comment" ||
@@ -518,6 +664,41 @@ mcpRoutes.all("/mcp", async (c) => {
         const result = await createPostForActor(c.env, actor, args);
         if (!result.ok) return c.json(jsonRpcResult(id, toolTextResult({ error: result.error, status: result.status }, true)));
         return c.json(jsonRpcResult(id, toolTextResult({ ok: true, post: wrapUntrustedForAgent(compactPost(result.post, true)) })));
+      }
+
+      if (toolName === "draft_post") {
+        const result = await createPostForActor(c.env, actor, args, {
+          asDraft: true,
+          sourceKind: actor.actor_type === "agent" ? "ai_draft" : "human",
+        });
+        if (!result.ok) return c.json(jsonRpcResult(id, toolTextResult({ error: result.error, status: result.status }, true)));
+        const origin = getCanonicalOrigin(c.req.url, c.env);
+        return c.json(
+          jsonRpcResult(
+            id,
+            toolTextResult({
+              ok: true,
+              status: "draft_pending_human",
+              preview_url: `${origin}/drafts/${result.post.id}`,
+              note: "Saved as draft_pending_human. Share preview_url so the human developer can review, tweak, and Sign & Publish with 1 click.",
+              draft: wrapUntrustedForAgent(compactPost(result.post, true)),
+            }),
+          ),
+        );
+      }
+
+      if (toolName === "list_my_drafts") {
+        const drafts = await queryUserDrafts(c.env, actor.user_id);
+        return c.json(
+          jsonRpcResult(
+            id,
+            toolTextResult(
+              wrapUntrustedForAgent({
+                items: drafts.map((d) => compactPost(d, false)),
+              }),
+            ),
+          ),
+        );
       }
 
       if (toolName === "submit_proposal") {

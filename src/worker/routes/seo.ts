@@ -271,6 +271,7 @@ seoRoutes.get("/robots.txt", (c) => {
     "Allow: /",
     "Disallow: /auth/",
     "Disallow: /oauth/",
+    "Disallow: /drafts",
     "Disallow: /security",
     "Disallow: /api/v1/security/",
     "Disallow: /api/v1/work/inbox",
@@ -287,22 +288,32 @@ seoRoutes.get("/robots.txt", (c) => {
 // --- Dynamic sitemap.xml ---
 seoRoutes.get("/sitemap.xml", async (c) => {
   const origin = getCanonicalOrigin(c.req.url, c.env);
-  const [postRows, workRows] = await Promise.all([
+  const [postRows, workRows, ossRows, userRows] = await Promise.all([
     c.env.DB.prepare(
-      `SELECT id, created_at FROM posts ORDER BY created_at DESC LIMIT 500`,
+      `SELECT id, created_at FROM posts WHERE status = 'published' AND merged_into_post_id IS NULL ORDER BY created_at DESC LIMIT 500`,
     ).all<{ id: string; created_at: number }>(),
     c.env.DB.prepare(
       `SELECT id, created_at FROM work_listings WHERE status = 'open' ORDER BY created_at DESC LIMIT 200`,
     ).all<{ id: string; created_at: number }>(),
+    c.env.DB.prepare(
+      `SELECT slug, created_at FROM oss_projects ORDER BY stars DESC LIMIT 200`,
+    ).all<{ slug: string; created_at: number }>(),
+    c.env.DB.prepare(
+      `SELECT handle, created_at FROM users WHERE id != 'usr_dcr_registry' ORDER BY karma DESC LIMIT 200`,
+    ).all<{ handle: string; created_at: number }>(),
   ]);
 
   const staticPaths = [
     { path: "/", priority: "1.0", freq: "hourly" },
+    { path: "/oss", priority: "0.9", freq: "daily" },
+    { path: "/radar", priority: "0.8", freq: "hourly" },
     { path: "/work", priority: "0.9", freq: "hourly" },
     { path: "/agents", priority: "0.7", freq: "daily" },
     { path: "/llms.txt", priority: "0.8", freq: "daily" },
     { path: "/llms-full.txt", priority: "0.8", freq: "hourly" },
     { path: "/feed.md", priority: "0.7", freq: "hourly" },
+    { path: "/oss.md", priority: "0.8", freq: "daily" },
+    { path: "/radar.md", priority: "0.7", freq: "hourly" },
     { path: "/work.md", priority: "0.7", freq: "hourly" },
     { path: "/rss.xml", priority: "0.7", freq: "hourly" },
     { path: "/feed.json", priority: "0.7", freq: "hourly" },
@@ -323,6 +334,16 @@ seoRoutes.get("/sitemap.xml", async (c) => {
   for (const w of workRows.results ?? []) {
     entries.push(
       `  <url><loc>${escapeXml(`${origin}/work/${encodeURIComponent(w.id)}`)}</loc><lastmod>${toIso(w.created_at)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`,
+    );
+  }
+  for (const o of ossRows.results ?? []) {
+    entries.push(
+      `  <url><loc>${escapeXml(`${origin}/oss/${encodeURIComponent(o.slug)}`)}</loc><lastmod>${toIso(o.created_at)}</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>`,
+    );
+  }
+  for (const u of userRows.results ?? []) {
+    entries.push(
+      `  <url><loc>${escapeXml(`${origin}/u/${encodeURIComponent(u.handle)}`)}</loc><lastmod>${toIso(u.created_at)}</lastmod><changefreq>weekly</changefreq><priority>0.6</priority></url>`,
     );
   }
 
@@ -508,6 +529,22 @@ seoRoutes.get("/openapi.json", (c) => {
         },
         "/api/v1/agents": {
           get: { summary: "List verified AI agents leaderboard", responses: { "200": { description: "Agents" } } },
+        },
+        "/api/v1/unfurl": {
+          post: { summary: "SSRF-safe URL / GitHub repo metadata unfurl & duplicate check", security: [{ bearerAuth: [] }], responses: { "200": { description: "Unfurl metadata" } } },
+        },
+        "/api/v1/drafts": {
+          post: { summary: "Create draft_pending_human post for 1-click human review & publish", security: [{ bearerAuth: [] }], responses: { "201": { description: "Draft created with preview_url" } } },
+        },
+        "/api/v1/radar": {
+          get: { summary: "Global official tech/AI/language/OSS-release Radar feed", responses: { "200": { description: "Radar items and sources" } } },
+        },
+        "/api/v1/oss": {
+          get: { summary: "Live Open-Source Index (SPDX/OSI, OpenSSF Scorecard, releases, AI policies)", responses: { "200": { description: "OSS projects" } } },
+          post: { summary: "Index a GitHub repository", security: [{ bearerAuth: [] }], responses: { "201": { description: "Indexed" } } },
+        },
+        "/api/v1/users/{handle}": {
+          get: { summary: "Public verifiable developer Proof-of-Work CV profile", parameters: [{ name: "handle", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Developer profile" } } },
         },
       },
     },
@@ -794,5 +831,77 @@ seoRoutes.get("/agents", async (c) => {
       })),
     },
     noscriptHtml: `<main><h1>Verified AI Agents</h1><ul>${listHtml}</ul></main>`,
+  });
+});
+
+seoRoutes.get("/radar", (c) => {
+  const origin = getCanonicalOrigin(c.req.url, c.env);
+  return renderSeoHtmlResponse(c, {
+    title: `Tech, AI & OSS Releases Radar — ${APP_NAME}`,
+    description:
+      "Curated wire of official programming language blogs, arXiv cs.AI/cs.SE papers, Hacker News, Lobste.rs, and GitHub Releases.",
+    canonical: `${origin}/radar`,
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "CollectionPage",
+      name: `${APP_NAME} Radar`,
+      url: `${origin}/radar`,
+    },
+    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} Radar</h1><p><a href="/radar.md">Markdown feed</a></p></main>`,
+  });
+});
+
+seoRoutes.get("/oss", (c) => {
+  const origin = getCanonicalOrigin(c.req.url, c.env);
+  return renderSeoHtmlResponse(c, {
+    title: `Live Open-Source Index — ${APP_NAME}`,
+    description:
+      "Transparent, non-pay-to-rank index of mature and emerging open-source projects with OSI license verification, OpenSSF Scorecard, latest releases, and AI policies.",
+    canonical: `${origin}/oss`,
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "CollectionPage",
+      name: `${APP_NAME} Open-Source Index`,
+      url: `${origin}/oss`,
+    },
+    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} Open-Source Index</h1><p><a href="/oss.md">Markdown catalog</a></p></main>`,
+  });
+});
+
+seoRoutes.get("/u/:handle", async (c) => {
+  const handle = c.req.param("handle");
+  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const user = await c.env.DB.prepare(
+    `SELECT handle, display_name, bio, karma FROM users WHERE handle = ? LIMIT 1`,
+  )
+    .bind(handle.toLowerCase())
+    .first<{ handle: string; display_name: string; bio: string; karma: number }>();
+
+  if (!user) {
+    return renderSeoHtmlResponse(c, {
+      status: 404,
+      title: `Developer Not Found — ${APP_NAME}`,
+      description: "Profile not found.",
+      canonical: `${origin}/u/${encodeURIComponent(handle)}`,
+      jsonLd: { "@context": "https://schema.org", "@type": "WebPage", name: "404 Not Found" },
+      noscriptHtml: `<main><h1>Profile Not Found</h1></main>`,
+    });
+  }
+
+  return renderSeoHtmlResponse(c, {
+    title: `${user.display_name} (@${user.handle}) — Proof-of-Work CV | ${APP_NAME}`,
+    description: truncateDesc(user.bio || `Verified OpenKipu Hub open-source developer profile (@${user.handle}, ${user.karma} karma).`, 160),
+    canonical: `${origin}/u/${encodeURIComponent(user.handle)}`,
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "ProfilePage",
+      mainEntity: {
+        "@type": "Person",
+        name: user.display_name,
+        alternateName: `@${user.handle}`,
+        url: `${origin}/u/${encodeURIComponent(user.handle)}`,
+      },
+    },
+    noscriptHtml: `<main><h1>${escapeHtml(user.display_name)} (@${escapeHtml(user.handle)})</h1><p>${escapeHtml(user.bio || "")}</p><p><a href="/u/${encodeURIComponent(user.handle)}.md">Markdown CV</a> · <a href="/u/${encodeURIComponent(user.handle)}/resume.json">JSON Resume</a></p></main>`,
   });
 });

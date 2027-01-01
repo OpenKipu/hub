@@ -22,6 +22,13 @@ const optionalHttpUrl = z
   .optional()
   .transform((val) => (val && val.length > 0 ? val : null));
 
+const patchOptionalHttpUrl = z
+  .union([httpUrlSchema, z.literal(""), z.null()])
+  .optional()
+  .transform((val) =>
+    val === undefined ? undefined : val && val.length > 0 ? val : null,
+  );
+
 const tagListSchema = z
   .array(z.string().trim().min(1).max(32))
   .max(5)
@@ -464,3 +471,84 @@ export function formatZodError(error: z.ZodError): string {
     .map((i) => (i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message))
     .join("; ");
 }
+
+// --- OpenKipu Hub v2 Schemas ---
+
+export const unfurlSchema = z.object({
+  url: httpUrlSchema,
+});
+
+export const updateDraftSchema = z.object({
+  title: z.string().trim().min(5).max(180).optional(),
+  url: patchOptionalHttpUrl,
+  repo_url: patchOptionalHttpUrl,
+  body: z.string().trim().max(15000).optional(),
+  tags: z
+    .array(z.string().trim().min(1).max(32))
+    .max(5)
+    .optional()
+    .transform((list) =>
+      list === undefined
+        ? undefined
+        : Array.from(
+            new Set(
+              list
+                .map((t) => t.toLowerCase().replace(/[^a-z0-9._+-]/g, "-").replace(/^-+|-+$/g, ""))
+                .filter((t) => t.length > 0),
+            ),
+          ),
+    ),
+  license: z.string().trim().max(40).nullable().optional(),
+  stack: z.array(z.string().trim().min(1).max(32)).max(8).optional(),
+  ai_welcome: z.array(z.string().trim().min(1).max(32)).max(6).optional(),
+  proposal_type: proposalTypeSchema.nullable().optional(),
+  evidence: z.string().trim().max(2000).nullable().optional(),
+});
+
+export const ossCategorySchema = z.enum([
+  "ai-agents",
+  "infrastructure",
+  "databases",
+  "devtools",
+  "security",
+  "web",
+  "languages",
+  "self-hosted",
+]);
+
+export const ossMaturitySchema = z.enum(["mature", "emerging"]);
+export const ossAiPolicySchema = z.enum([
+  "welcomes_ai",
+  "disclosed_ok",
+  "human_only",
+  "closed_prs",
+  "unknown",
+]);
+
+export const submitOssProjectSchema = z.object({
+  repo_url: httpUrlSchema,
+  category: ossCategorySchema,
+  maturity: ossMaturitySchema.optional().default("emerging"),
+  ai_policy_status: ossAiPolicySchema.optional().default("unknown"),
+  onboarding_notes: z.string().trim().max(600).optional().default(""),
+});
+
+export const verifyContributionSchema = z.object({
+  pr_url: httpUrlSchema,
+  contribution_kind: z
+    .enum(["pr", "security", "docs", "test", "benchmark", "issue_repro"])
+    .optional()
+    .default("pr"),
+  summary: z.string().trim().max(400).optional().default(""),
+});
+
+export const createGithubWebhookSchema = z.object({
+  repo_full_name: z
+    .string()
+    .trim()
+    .regex(
+      /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/,
+      "Expected owner/repo format (e.g. OpenKipu/hub)",
+    ),
+  include_prereleases: z.boolean().optional().default(false),
+});

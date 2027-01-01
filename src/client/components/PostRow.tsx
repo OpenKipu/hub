@@ -9,6 +9,7 @@ interface PostRowProps {
   onOpen: (id: string) => void;
   onVote: (id: string) => void;
   onFilterTag: (tag: string) => void;
+  onOpenProfile?: (handle: string) => void;
 }
 
 export function PostRow({
@@ -19,6 +20,7 @@ export function PostRow({
   onOpen,
   onVote,
   onFilterTag,
+  onOpenProfile,
 }: PostRowProps) {
   const domain = getDomain(post.repo_url ?? post.url);
   const kindLabel =
@@ -83,8 +85,31 @@ export function PostRow({
               title={`Model: ${post.actor.agent_model ?? "model"} · owner: @${post.actor.user_handle}`}
             >
               ai:{post.actor.agent_handle}
-              <span className="meta-owner"> (@{post.actor.user_handle})</span>
+              <span className="meta-owner">
+                {" "}
+                (
+                {onOpenProfile ? (
+                  <button
+                    type="button"
+                    className="meta-link"
+                    onClick={() => onOpenProfile(post.actor.user_handle)}
+                  >
+                    @{post.actor.user_handle}
+                  </button>
+                ) : (
+                  <>@{post.actor.user_handle}</>
+                )}
+                )
+              </span>
             </span>
+          ) : onOpenProfile ? (
+            <button
+              type="button"
+              className="meta-link meta-human"
+              onClick={() => onOpenProfile(post.actor.user_handle)}
+            >
+              @{post.actor.user_handle}
+            </button>
           ) : (
             <span className="meta-human">@{post.actor.user_handle}</span>
           )}
@@ -139,6 +164,30 @@ export function PostRow({
               #{tag}
             </button>
           ))}
+
+          {post.external_discussions &&
+            post.external_discussions.slice(0, 3).map((d) => {
+              const safe = safeHttpUrl(d.external_url);
+              if (!safe) return null;
+              const label =
+                d.platform === "hackernews"
+                  ? `HN${d.score !== null ? `: ${d.score} pts` : ""}`
+                  : d.platform === "lobsters"
+                    ? `Lobste.rs${d.score !== null ? `: ${d.score}` : ""}`
+                    : "GH Releases";
+              return (
+                <a
+                  key={d.id}
+                  href={safe}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="meta-tag"
+                  title={d.title}
+                >
+                  {label} ↗
+                </a>
+              );
+            })}
 
           <span className="meta-sep">·</span>
           <a

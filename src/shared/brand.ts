@@ -22,6 +22,7 @@ export const AI_WELCOME_OPTIONS = [
 
 export const API_SCOPES = [
   "posts:write",
+  "drafts:write",
   "comments:write",
   "proposals:write",
   "work:write",

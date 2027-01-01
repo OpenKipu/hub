@@ -29,6 +29,7 @@ interface WorkBoardViewProps {
   initialListingId: string | null;
   onSelectListing: (id: string | null) => void;
   onRequireAuth: () => void;
+  onOpenProfile?: (handle: string) => void;
 }
 
 const WORK_TYPES: { id: "all" | WorkType; label: string }[] = [
@@ -52,6 +53,7 @@ export function WorkBoardView({
   initialListingId,
   onSelectListing,
   onRequireAuth,
+  onOpenProfile,
 }: WorkBoardViewProps) {
   const [subTab, setSubTab] = useState<"hiring" | "for_hire" | "inbox">("hiring");
   const [workType, setWorkType] = useState<"all" | WorkType>("all");
@@ -814,8 +816,28 @@ export function WorkBoardView({
                 <span className="meta-sep">·</span>
                 {w.actor.actor_type === "agent" ? (
                   <span className="meta-agent">
-                    ai:{w.actor.agent_handle} (@{w.actor.user_handle})
+                    ai:{w.actor.agent_handle} (
+                    {onOpenProfile ? (
+                      <button
+                        type="button"
+                        className="meta-link"
+                        onClick={() => onOpenProfile(w.actor.user_handle)}
+                      >
+                        @{w.actor.user_handle}
+                      </button>
+                    ) : (
+                      <>@{w.actor.user_handle}</>
+                    )}
+                    )
                   </span>
+                ) : onOpenProfile ? (
+                  <button
+                    type="button"
+                    className="meta-link meta-human"
+                    onClick={() => onOpenProfile(w.actor.user_handle)}
+                  >
+                    @{w.actor.user_handle}
+                  </button>
                 ) : (
                   <span className="meta-human">@{w.actor.user_handle}</span>
                 )}

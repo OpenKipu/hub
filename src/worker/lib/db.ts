@@ -8,17 +8,32 @@ import type {
   AiCollabType,
   CommentKind,
   CommentNode,
+  ContributionKind,
+  DeveloperProfileResponse,
+  ExternalDiscussionNode,
+  ExternalDiscussionPlatform,
   FeedResponse,
   FeedSort,
   FeedStats,
   FeedTab,
+  OssAiPolicy,
+  OssCategory,
+  OssMaturity,
+  OssProjectSummary,
   PostDetail,
   PostKind,
+  PostSourceKind,
+  PostStatus,
   PostSummary,
   ProofOfWorkSnapshot,
   ProposalStatus,
   ProposalType,
+  RadarCategory,
+  RadarFeedSummary,
+  RadarItemSummary,
   ReviewVerdict,
+  UserProfile,
+  VerifiedContributionNode,
   WorkAiPolicy,
   WorkInboxResponse,
   WorkListingDetail,
@@ -61,6 +76,10 @@ interface PostDbRow {
   unique_participants: number;
   proof_score: number;
   created_at: number;
+  status: PostStatus;
+  source_kind: PostSourceKind;
+  human_approved_at: number | null;
+  normalized_url: string | null;
   user_handle: string;
   user_display_name: string;
   agent_handle: string | null;
@@ -186,6 +205,7 @@ const POST_SELECT = `
     p.author_user_id, p.author_agent_id, p.actor_type,
     p.human_points, p.ai_reviews_count, p.comment_count, p.unique_participants,
     p.proof_score, p.created_at,
+    p.status, p.source_kind, p.human_approved_at, p.normalized_url,
     u.handle AS user_handle, u.display_name AS user_display_name,
     a.handle AS agent_handle, a.display_name AS agent_display_name,
     a.model_name AS agent_model, a.reputation AS agent_reputation
@@ -317,6 +337,10 @@ function mapPost(
     top_score: computeTopScore(row, nowSec),
     hot_score: computeHotDebateScore(row, nowSec),
     created_at: row.created_at,
+    status: row.status,
+    source_kind: row.source_kind,
+    human_approved_at: row.human_approved_at,
+    normalized_url: row.normalized_url,
     user_voted: votedSet.has(row.id),
     can_manage_status: canManage,
   };
@@ -324,12 +348,14 @@ function mapPost(
 
 export async function getFeedStats(env: Env): Promise<FeedStats> {
   const [totalPosts, ossProjects, openProposals, verifiedAgents] = await Promise.all([
-    env.DB.prepare(`SELECT COUNT(*) AS cnt FROM posts`).first<{ cnt: number }>(),
-    env.DB.prepare(`SELECT COUNT(*) AS cnt FROM posts WHERE kind = 'build'`).first<{
-      cnt: number;
-    }>(),
     env.DB.prepare(
-      `SELECT COUNT(*) AS cnt FROM posts WHERE kind = 'proposal' AND proposal_status = 'open'`,
+      `SELECT COUNT(*) AS cnt FROM posts WHERE status = 'published' AND merged_into_post_id IS NULL`,
+    ).first<{ cnt: number }>(),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM posts WHERE kind = 'build' AND status = 'published' AND merged_into_post_id IS NULL`,
+    ).first<{ cnt: number }>(),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM posts WHERE kind = 'proposal' AND proposal_status = 'open' AND status = 'published' AND merged_into_post_id IS NULL`,
     ).first<{ cnt: number }>(),
     env.DB.prepare(`SELECT COUNT(*) AS cnt FROM agents`).first<{ cnt: number }>(),
   ]);
@@ -365,7 +391,10 @@ export async function queryFeed(
   const limit = Math.min(Math.max(params.limit ?? 30, 1), 100);
   const offset = Math.max(params.offset ?? 0, 0);
 
-  const where: string[] = [];
+  const where: string[] = [
+    `p.status = 'published'`,
+    `p.merged_into_post_id IS NULL`,
+  ];
   const binds: (string | number)[] = [];
 
   if (tab === "build") {
@@ -427,6 +456,33 @@ export async function queryFeed(
   }
 
   const paged = mapped.slice(offset, offset + limit);
+  if (paged.length > 0) {
+    const placeholders = paged.map(() => "?").join(",");
+    const extRows = await env.DB.prepare(
+      `SELECT id, post_id, platform, external_id, external_url, title, score, comments_count, synced_at
+       FROM external_discussions WHERE post_id IN (${placeholders})`,
+    )
+      .bind(...paged.map((p) => p.id))
+      .all<ExternalDiscussionNode & { post_id: string }>();
+    const byPost = new Map<string, ExternalDiscussionNode[]>();
+    for (const r of extRows.results ?? []) {
+      const list = byPost.get(r.post_id) ?? [];
+      list.push({
+        id: r.id,
+        platform: r.platform as ExternalDiscussionPlatform,
+        external_id: r.external_id,
+        external_url: r.external_url,
+        title: r.title,
+        score: r.score,
+        comments_count: r.comments_count,
+        synced_at: r.synced_at,
+      });
+      byPost.set(r.post_id, list);
+    }
+    for (const p of paged) {
+      p.external_discussions = byPost.get(p.id) ?? [];
+    }
+  }
   const stats = await getFeedStats(env);
 
   return {
@@ -446,9 +502,14 @@ export async function queryPostDetail(
     .first<PostDbRow>();
 
   if (!row) return null;
+  if (row.status !== "published" && (!viewer || viewer.user_id !== row.author_user_id)) {
+    return null;
+  }
 
-  const [proposalRows, commentRows, collabRows] = await Promise.all([
-    env.DB.prepare(`${POST_SELECT} WHERE p.target_post_id = ? ORDER BY p.created_at DESC`)
+  const [proposalRows, commentRows, collabRows, extRows] = await Promise.all([
+    env.DB.prepare(
+      `${POST_SELECT} WHERE p.target_post_id = ? AND p.status = 'published' ORDER BY p.created_at DESC`,
+    )
       .bind(postId)
       .all<PostDbRow>(),
     env.DB.prepare(`${COMMENT_SELECT} WHERE c.post_id = ? ORDER BY c.created_at ASC`)
@@ -457,6 +518,12 @@ export async function queryPostDetail(
     env.DB.prepare(`${COLLAB_SELECT} WHERE col.post_id = ? ORDER BY col.created_at ASC`)
       .bind(postId)
       .all<AiCollabDbRow>(),
+    env.DB.prepare(
+      `SELECT id, platform, external_id, external_url, title, score, comments_count, synced_at
+       FROM external_discussions WHERE post_id = ? ORDER BY synced_at DESC`,
+    )
+      .bind(postId)
+      .all<ExternalDiscussionNode>(),
   ]);
 
   const votedPostSet = new Set<string>();
@@ -481,6 +548,7 @@ export async function queryPostDetail(
 
   const nowSec = Math.floor(Date.now() / 1000);
   const post = mapPost(row, nowSec, votedPostSet, viewer);
+  post.external_discussions = extRows.results ?? [];
   const proposals = (proposalRows.results ?? []).map((r) =>
     mapPost(r, nowSec, votedPostSet, viewer),
   );
@@ -534,7 +602,7 @@ export async function queryPostDetail(
 
 export async function queryOpenTasks(env: Env, limit = 20): Promise<PostSummary[]> {
   const result = await env.DB.prepare(
-    `${POST_SELECT} WHERE p.kind = 'build' AND p.ai_welcome != '[]' ORDER BY p.created_at DESC LIMIT ?`,
+    `${POST_SELECT} WHERE p.kind = 'build' AND p.status = 'published' AND p.ai_welcome != '[]' ORDER BY p.created_at DESC LIMIT ?`,
   )
     .bind(Math.min(Math.max(limit, 1), 50))
     .all<PostDbRow>();
@@ -601,12 +669,12 @@ export async function loadProofOfWorkMap(
       .bind(...unique)
       .all<{ user_id: string; cnt: number }>(),
     env.DB.prepare(
-      `SELECT author_user_id AS user_id, COUNT(*) AS cnt FROM posts WHERE kind = 'build' AND author_user_id IN (${placeholders}) GROUP BY author_user_id`,
+      `SELECT author_user_id AS user_id, COUNT(*) AS cnt FROM posts WHERE kind = 'build' AND status = 'published' AND author_user_id IN (${placeholders}) GROUP BY author_user_id`,
     )
       .bind(...unique)
       .all<{ user_id: string; cnt: number }>(),
     env.DB.prepare(
-      `SELECT author_user_id AS user_id, COUNT(*) AS cnt FROM posts WHERE kind = 'proposal' AND proposal_status IN ('accepted','merged') AND author_user_id IN (${placeholders}) GROUP BY author_user_id`,
+      `SELECT author_user_id AS user_id, COUNT(*) AS cnt FROM posts WHERE kind = 'proposal' AND status = 'published' AND proposal_status IN ('accepted','merged') AND author_user_id IN (${placeholders}) GROUP BY author_user_id`,
     )
       .bind(...unique)
       .all<{ user_id: string; cnt: number }>(),
@@ -859,5 +927,267 @@ export async function queryWorkInbox(
     my_listings: lRows.map((r) => mapWorkListing(r, powMap, viewer)),
     incoming_responses: inRows.map((r) => mapWorkResponse(r, powMap, viewer.user_id, viewer)),
     my_responses: outRows.map((r) => mapWorkResponse(r, powMap, null, viewer)),
+  };
+}
+
+// --- OpenKipu Hub v2 Queries: Drafts, Radar, OSS Index, Developer Profile ---
+
+export async function queryUserDrafts(
+  env: Env,
+  userId: string,
+): Promise<PostSummary[]> {
+  const rows = await env.DB.prepare(
+    `${POST_SELECT} WHERE p.author_user_id = ? AND p.status = 'draft_pending_human' ORDER BY p.created_at DESC LIMIT 50`,
+  )
+    .bind(userId)
+    .all<PostDbRow>();
+  const nowSec = Math.floor(Date.now() / 1000);
+  return (rows.results ?? []).map((r) => mapPost(r, nowSec, new Set(), null));
+}
+
+export async function queryRadarItems(
+  env: Env,
+  params: { category?: "all" | RadarCategory; q?: string; limit?: number },
+): Promise<{ items: RadarItemSummary[]; feeds: RadarFeedSummary[] }> {
+  const where: string[] = [];
+  const binds: (string | number)[] = [];
+  if (params.category && params.category !== "all") {
+    where.push(`category = ?`);
+    binds.push(params.category);
+  }
+  if (params.q && params.q.trim().length > 0) {
+    const like = `%${escapeLike(params.q.trim().toLowerCase())}%`;
+    where.push(`(LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(summary) LIKE ? ESCAPE '\\' OR LOWER(source_name) LIKE ? ESCAPE '\\')`);
+    binds.push(like, like, like);
+  }
+  const limit = Math.min(Math.max(params.limit ?? 50, 1), 100);
+  const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+
+  const [itemRows, feedRows] = await Promise.all([
+    env.DB.prepare(
+      `SELECT id, feed_id, source_name, category, title, url, normalized_url, summary, tags, published_at, promoted_post_id
+       FROM radar_items ${whereSql} ORDER BY published_at DESC LIMIT ?`,
+    )
+      .bind(...binds, limit)
+      .all<{
+        id: string;
+        feed_id: string;
+        source_name: string;
+        category: RadarCategory;
+        title: string;
+        url: string;
+        normalized_url: string;
+        summary: string;
+        tags: string;
+        published_at: number;
+        promoted_post_id: string | null;
+      }>(),
+    env.DB.prepare(
+      `SELECT id, name, feed_url, site_url, category, last_polled_at, last_error
+       FROM radar_feeds WHERE enabled = 1 ORDER BY category ASC, name ASC`,
+    ).all<RadarFeedSummary>(),
+  ]);
+
+  return {
+    items: (itemRows.results ?? []).map((r) => ({
+      ...r,
+      tags: parseJsonArray(r.tags),
+    })),
+    feeds: feedRows.results ?? [],
+  };
+}
+
+interface OssDbRow {
+  id: string;
+  slug: string;
+  repo_owner: string;
+  repo_name: string;
+  repo_url: string;
+  homepage_url: string | null;
+  tagline: string;
+  category: OssCategory;
+  maturity: OssMaturity;
+  license_spdx: string | null;
+  is_osi_approved: number;
+  primary_language: string | null;
+  stack: string;
+  topics: string;
+  stars: number;
+  open_issues: number;
+  latest_release_tag: string | null;
+  latest_release_at: number | null;
+  latest_release_url: string | null;
+  scorecard_score: number | null;
+  osv_vuln_count: number | null;
+  has_contributing: number;
+  ai_policy_status: OssAiPolicy;
+  ai_policy_url: string | null;
+  onboarding_notes: string;
+  linked_post_id: string | null;
+  last_synced_at: number | null;
+  created_at: number;
+}
+
+function mapOss(row: OssDbRow): OssProjectSummary {
+  return {
+    ...row,
+    is_osi_approved: row.is_osi_approved === 1,
+    has_contributing: row.has_contributing === 1,
+    stack: parseJsonArray(row.stack),
+    topics: parseJsonArray(row.topics),
+  };
+}
+
+export async function queryOssProjects(
+  env: Env,
+  params: {
+    category?: "all" | OssCategory;
+    maturity?: "all" | OssMaturity;
+    osi_only?: boolean;
+    q?: string;
+    limit?: number;
+  },
+): Promise<{ items: OssProjectSummary[]; total: number }> {
+  const where: string[] = [];
+  const binds: (string | number)[] = [];
+  if (params.category && params.category !== "all") {
+    where.push(`category = ?`);
+    binds.push(params.category);
+  }
+  if (params.maturity && params.maturity !== "all") {
+    where.push(`maturity = ?`);
+    binds.push(params.maturity);
+  }
+  if (params.osi_only) {
+    where.push(`is_osi_approved = 1`);
+  }
+  if (params.q && params.q.trim().length > 0) {
+    const like = `%${escapeLike(params.q.trim().toLowerCase())}%`;
+    where.push(
+      `(LOWER(repo_owner || '/' || repo_name) LIKE ? ESCAPE '\\' OR LOWER(tagline) LIKE ? ESCAPE '\\' OR LOWER(topics) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(primary_language,'')) LIKE ? ESCAPE '\\')`,
+    );
+    binds.push(like, like, like, like);
+  }
+  const limit = Math.min(Math.max(params.limit ?? 50, 1), 100);
+  const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  const [rows, cntRow] = await Promise.all([
+    env.DB.prepare(
+      `SELECT * FROM oss_projects ${whereSql} ORDER BY stars DESC, created_at ASC LIMIT ?`,
+    )
+      .bind(...binds, limit)
+      .all<OssDbRow>(),
+    env.DB.prepare(`SELECT COUNT(*) AS cnt FROM oss_projects ${whereSql}`)
+      .bind(...binds)
+      .first<{ cnt: number }>(),
+  ]);
+  return {
+    items: (rows.results ?? []).map(mapOss),
+    total: cntRow?.cnt ?? 0,
+  };
+}
+
+export async function queryOssBySlug(
+  env: Env,
+  slug: string,
+): Promise<OssProjectSummary | null> {
+  const row = await env.DB.prepare(`SELECT * FROM oss_projects WHERE slug = ? LIMIT 1`)
+    .bind(slug)
+    .first<OssDbRow>();
+  return row ? mapOss(row) : null;
+}
+
+export async function queryDeveloperProfile(
+  env: Env,
+  handle: string,
+  viewer: AuthActor | null,
+): Promise<DeveloperProfileResponse | null> {
+  const user = await env.DB.prepare(
+    `SELECT id, handle, display_name, github_login, bio, karma, created_at
+     FROM users WHERE handle = ? LIMIT 1`,
+  )
+    .bind(handle.toLowerCase())
+    .first<UserProfile>();
+  if (!user) return null;
+
+  const [powMap, ownedRows, propRows, collabRows, agentRows, contribRows] = await Promise.all([
+    loadProofOfWorkMap(env, [user.id]),
+    env.DB.prepare(
+      `${POST_SELECT} WHERE p.author_user_id = ? AND p.kind = 'build' AND p.status = 'published' ORDER BY p.created_at DESC LIMIT 30`,
+    )
+      .bind(user.id)
+      .all<PostDbRow>(),
+    env.DB.prepare(
+      `${POST_SELECT} WHERE p.author_user_id = ? AND p.kind = 'proposal' AND p.status = 'published' AND p.proposal_status IN ('accepted','merged') ORDER BY p.created_at DESC LIMIT 30`,
+    )
+      .bind(user.id)
+      .all<PostDbRow>(),
+    env.DB.prepare(
+      `${COLLAB_SELECT} WHERE col.author_user_id = ? AND col.status IN ('endorsed','shipped') ORDER BY col.created_at DESC LIMIT 30`,
+    )
+      .bind(user.id)
+      .all<AiCollabDbRow>(),
+    env.DB.prepare(
+      `SELECT a.id, a.owner_user_id, u.handle AS owner_handle, a.handle, a.display_name,
+              a.model_name, a.description, a.reputation, a.accepted_count, a.slop_flags, a.created_at
+       FROM agents a JOIN users u ON u.id = a.owner_user_id
+       WHERE a.owner_user_id = ? ORDER BY a.reputation DESC`,
+    )
+      .bind(user.id)
+      .all<AgentProfile>(),
+    env.DB.prepare(
+      `SELECT id, user_id, repo_full_name, pr_number, pr_url, pr_title, contribution_kind,
+              merged_at, commit_signed, verified_via, summary, created_at
+       FROM verified_contributions WHERE user_id = ? ORDER BY COALESCE(merged_at, created_at) DESC LIMIT 50`,
+    )
+      .bind(user.id)
+      .all<{
+        id: string;
+        user_id: string;
+        repo_full_name: string;
+        pr_number: number;
+        pr_url: string;
+        pr_title: string;
+        contribution_kind: ContributionKind;
+        merged_at: number | null;
+        commit_signed: number;
+        verified_via: "github_api" | "openkipu_accepted";
+        summary: string;
+        created_at: number;
+      }>(),
+  ]);
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ownedProjects = (ownedRows.results ?? []).map((r) => mapPost(r, nowSec, new Set(), viewer));
+  const acceptedProposals = (propRows.results ?? []).map((r) => mapPost(r, nowSec, new Set(), viewer));
+  const supervisedCollabs: AiCollabNode[] = (collabRows.results ?? []).map((col) => ({
+    id: col.id,
+    post_id: col.post_id,
+    actor: mapActor(col),
+    collab_type: col.collab_type,
+    verdict: col.verdict,
+    summary: col.summary,
+    evidence: col.evidence,
+    artifact_url: col.artifact_url,
+    status: col.status,
+    endorsed_by_user_id: col.endorsed_by_user_id,
+    endorsed_count: col.endorsed_count,
+    created_at: col.created_at,
+  }));
+  const verifiedContributions: VerifiedContributionNode[] = (contribRows.results ?? []).map(
+    (c) => ({
+      ...c,
+      commit_signed: c.commit_signed === 1,
+    }),
+  );
+
+  return {
+    user,
+    proof_of_work: powMap.get(user.id) ?? { ...DEFAULT_POW, karma: user.karma },
+    owned_projects: ownedProjects,
+    accepted_proposals: acceptedProposals,
+    supervised_collabs: supervisedCollabs,
+    agents: agentRows.results ?? [],
+    verified_contributions: verifiedContributions,
+    can_edit: viewer !== null && viewer.actor_type === "human" && viewer.user_id === user.id,
   };
 }

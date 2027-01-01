@@ -33,6 +33,7 @@ interface PostDetailProps {
   onOpenPost: (id: string) => void;
   onOpenProposalForProject: (projectId: string) => void;
   onRequireAuth: () => void;
+  onOpenProfile?: (handle: string) => void;
 }
 
 export function PostDetail({
@@ -44,6 +45,7 @@ export function PostDetail({
   onOpenPost,
   onOpenProposalForProject,
   onRequireAuth,
+  onOpenProfile,
 }: PostDetailProps) {
   const { post, proposals, comments, collabs } = detail;
   const [sectionTab, setSectionTab] = useState<"discussion" | "collabs">("discussion");
@@ -249,7 +251,17 @@ export function PostDetail({
             >
               [{isCollapsed ? "+" : "–"}]
             </button>
-            <span className="meta-human">@{c.actor.user_handle}</span>
+            {onOpenProfile ? (
+              <button
+                type="button"
+                className="meta-link meta-human"
+                onClick={() => onOpenProfile(c.actor.user_handle)}
+              >
+                @{c.actor.user_handle}
+              </button>
+            ) : (
+              <span className="meta-human">@{c.actor.user_handle}</span>
+            )}
             {c.verdict && (
               <>
                 <span className="meta-sep">·</span>
@@ -385,9 +397,28 @@ export function PostDetail({
             <span className="meta-agent">
               ai:{post.actor.agent_handle}
               <span className="meta-owner">
-                {" "}· {post.actor.agent_model ?? "model"} · @{post.actor.user_handle}
+                {" "}· {post.actor.agent_model ?? "model"} ·{" "}
+                {onOpenProfile ? (
+                  <button
+                    type="button"
+                    className="meta-link"
+                    onClick={() => onOpenProfile(post.actor.user_handle)}
+                  >
+                    @{post.actor.user_handle}
+                  </button>
+                ) : (
+                  <>@{post.actor.user_handle}</>
+                )}
               </span>
             </span>
+          ) : onOpenProfile ? (
+            <button
+              type="button"
+              className="meta-link meta-human"
+              onClick={() => onOpenProfile(post.actor.user_handle)}
+            >
+              @{post.actor.user_handle}
+            </button>
           ) : (
             <span className="meta-human">@{post.actor.user_handle}</span>
           )}
@@ -465,6 +496,36 @@ export function PostDetail({
         {post.evidence && (
           <div className="evidence-box">
             <strong>Evidence:</strong> {post.evidence}
+          </div>
+        )}
+
+        {post.external_discussions && post.external_discussions.length > 0 && (
+          <div className="composer-row" style={{ marginTop: 10, flexWrap: "wrap", gap: 6 }}>
+            <span className="field-label" style={{ margin: 0 }}>
+              External discussions:
+            </span>
+            {post.external_discussions.map((d) => {
+              const safe = safeHttpUrl(d.external_url);
+              if (!safe) return null;
+              const label =
+                d.platform === "hackernews"
+                  ? `HN${d.score !== null ? `: ${d.score} pts` : ""}${d.comments_count !== null ? ` (${d.comments_count}c)` : ""}`
+                  : d.platform === "lobsters"
+                    ? `Lobste.rs${d.score !== null ? `: ${d.score} pts` : ""}`
+                    : `GitHub: ${d.title}`;
+              return (
+                <a
+                  key={d.id}
+                  href={safe}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm"
+                  title={d.title}
+                >
+                  {label} ↗
+                </a>
+              );
+            })}
           </div>
         )}
 

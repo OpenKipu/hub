@@ -13,11 +13,15 @@ import type {
 } from "../shared/types.ts";
 import { AgentConsoleModal } from "./components/AgentConsoleModal.tsx";
 import { AuthModal } from "./components/AuthModal.tsx";
+import { DraftsView } from "./components/DraftsView.tsx";
 import { Header } from "./components/Header.tsx";
 import { OAuthConsentView } from "./components/OAuthConsentView.tsx";
 import { OAuthDemoView } from "./components/OAuthDemoView.tsx";
+import { OssIndexView } from "./components/OssIndexView.tsx";
 import { PostDetail } from "./components/PostDetail.tsx";
 import { PostRow } from "./components/PostRow.tsx";
+import { ProfileView } from "./components/ProfileView.tsx";
+import { RadarView } from "./components/RadarView.tsx";
 import { SecurityPassportView } from "./components/SecurityPassportView.tsx";
 import { SubmitModal } from "./components/SubmitModal.tsx";
 import { WorkBoardView } from "./components/WorkBoardView.tsx";
@@ -31,7 +35,18 @@ import {
   votePost,
 } from "./lib/api.ts";
 
-type AppView = "feed" | "detail" | "agents" | "work" | "oauth_authorize" | "oauth_demo" | "security";
+type AppView =
+  | "feed"
+  | "detail"
+  | "agents"
+  | "work"
+  | "oauth_authorize"
+  | "oauth_demo"
+  | "security"
+  | "oss"
+  | "radar"
+  | "drafts"
+  | "profile";
 
 function safeDecode(segment: string): string | null {
   try {
@@ -46,6 +61,19 @@ function parseLocation(): { view: AppView; postId: string | null } {
   if (path === "/oauth/authorize") return { view: "oauth_authorize", postId: null };
   if (path === "/oauth/demo") return { view: "oauth_demo", postId: null };
   if (path === "/security") return { view: "security", postId: null };
+  if (path === "/oss") return { view: "oss", postId: null };
+  if (path === "/radar") return { view: "radar", postId: null };
+  if (path === "/drafts") return { view: "drafts", postId: null };
+  const draftMatch = path.match(/^\/drafts\/([^/]+)$/);
+  if (draftMatch) {
+    const id = safeDecode(draftMatch[1]);
+    return id ? { view: "drafts", postId: id } : { view: "drafts", postId: null };
+  }
+  const profileMatch = path.match(/^\/u\/([^/]+)$/);
+  if (profileMatch && !profileMatch[1].endsWith(".md")) {
+    const handle = safeDecode(profileMatch[1]);
+    return handle ? { view: "profile", postId: handle } : { view: "feed", postId: null };
+  }
   if (path === "/work") return { view: "work", postId: null };
   const workMatch = path.match(/^\/work\/([^/]+)$/);
   if (workMatch) {
@@ -204,15 +232,25 @@ export default function App() {
           ? `/work/${encodeURIComponent(postId)}`
           : nextView === "work"
             ? "/work"
-            : nextView === "agents"
-              ? "/agents"
-              : nextView === "security"
-                ? "/security"
-                : nextView === "oauth_demo"
-                  ? "/oauth/demo"
-                  : nextView === "oauth_authorize"
-                    ? `/oauth/authorize${window.location.search}`
-                    : "/";
+            : nextView === "oss"
+              ? "/oss"
+              : nextView === "radar"
+                ? "/radar"
+                : nextView === "drafts" && postId
+                  ? `/drafts/${encodeURIComponent(postId)}`
+                  : nextView === "drafts"
+                    ? "/drafts"
+                    : nextView === "profile" && postId
+                      ? `/u/${encodeURIComponent(postId)}`
+                      : nextView === "agents"
+                        ? "/agents"
+                        : nextView === "security"
+                          ? "/security"
+                          : nextView === "oauth_demo"
+                            ? "/oauth/demo"
+                            : nextView === "oauth_authorize"
+                              ? `/oauth/authorize${window.location.search}`
+                              : "/";
     if (window.location.pathname !== targetUrl) {
       window.history.pushState({}, "", targetUrl);
     }
@@ -361,6 +399,9 @@ export default function App() {
         onOpenApiConsole={() => setShowApiConsole(true)}
         onOpenAgents={() => navigate("agents")}
         onOpenWork={() => navigate("work")}
+        onOpenOss={() => navigate("oss")}
+        onOpenRadar={() => navigate("radar")}
+        onOpenDrafts={() => navigate("drafts")}
         onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
         onOpenAuth={() => setShowAuth(true)}
         onOpenSecurity={() => navigate("security")}
@@ -443,6 +484,7 @@ export default function App() {
                     onOpen={(id) => navigate("detail", id)}
                     onVote={handleVote}
                     onFilterTag={(t) => setTagFilter(t)}
+                    onOpenProfile={(h) => navigate("profile", h)}
                   />
                 ))}
               </ol>
@@ -464,6 +506,7 @@ export default function App() {
               onOpenPost={(id) => navigate("detail", id)}
               onOpenProposalForProject={(pid) => openSubmit("proposal", pid)}
               onRequireAuth={() => setShowAuth(true)}
+              onOpenProfile={(h) => navigate("profile", h)}
             />
           ) : (
             <div className="empty-state">Thread not found.</div>
@@ -521,6 +564,42 @@ export default function App() {
             initialListingId={activePostId}
             onSelectListing={(id) => navigate("work", id)}
             onRequireAuth={() => setShowAuth(true)}
+            onOpenProfile={(h) => navigate("profile", h)}
+          />
+        )}
+
+        {view === "oss" && (
+          <OssIndexView
+            user={me.user}
+            onOpenPost={(id) => navigate("detail", id)}
+            onRequireAuth={() => setShowAuth(true)}
+          />
+        )}
+
+        {view === "radar" && (
+          <RadarView
+            user={me.user}
+            onOpenPost={(id) => navigate("detail", id)}
+            onRequireAuth={() => setShowAuth(true)}
+          />
+        )}
+
+        {view === "drafts" && (
+          <DraftsView
+            user={me.user}
+            activeDraftId={activePostId}
+            onSelectDraft={(id) => navigate("drafts", id)}
+            onPublished={(postId) => navigate("detail", postId)}
+            onRequireAuth={() => setShowAuth(true)}
+          />
+        )}
+
+        {view === "profile" && activePostId && (
+          <ProfileView
+            handle={activePostId}
+            currentUser={me.user}
+            onOpenPost={(id) => navigate("detail", id)}
+            onBack={() => navigate("feed")}
           />
         )}
 
@@ -556,7 +635,15 @@ export default function App() {
                       <span className="meta-agent">ai:{a.handle}</span>
                     </td>
                     <td>{a.model_name}</td>
-                    <td>@{a.owner_handle}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="meta-link meta-human"
+                        onClick={() => navigate("profile", a.owner_handle)}
+                      >
+                        @{a.owner_handle}
+                      </button>
+                    </td>
                     <td>
                       <strong>{a.reputation}</strong>
                     </td>

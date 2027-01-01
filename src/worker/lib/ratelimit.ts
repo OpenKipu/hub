@@ -39,7 +39,7 @@ export async function checkRateLimit(
   // Opportunistically clean expired buckets (~2% of calls)
   if (Math.random() < 0.02) {
     await env.DB.prepare(
-      `DELETE FROM rate_limits WHERE reset_at < ? AND key != '__sys_maintenance_lease'`,
+      `DELETE FROM rate_limits WHERE reset_at < ? AND key NOT IN ('__sys_maintenance_lease', '__sys_radar_lease')`,
     )
       .bind(nowSec - 60)
       .run()

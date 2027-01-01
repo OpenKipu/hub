@@ -5,7 +5,7 @@ import type { ActorFilter, FeedTab, UserProfile } from "../../shared/types.ts";
 interface HeaderProps {
   activeTab: FeedTab;
   actorFilter: ActorFilter;
-  view: "feed" | "detail" | "agents" | "work" | "oauth_authorize" | "oauth_demo" | "security";
+  view: "feed" | "detail" | "agents" | "work" | "oauth_authorize" | "oauth_demo" | "security" | "oss" | "radar" | "drafts" | "profile";
   searchValue: string;
   theme: "dark" | "light";
   user: UserProfile | null;
@@ -17,6 +17,9 @@ interface HeaderProps {
   onOpenApiConsole: () => void;
   onOpenAgents: () => void;
   onOpenWork: () => void;
+  onOpenOss: () => void;
+  onOpenRadar: () => void;
+  onOpenDrafts: () => void;
   onToggleTheme: () => void;
   onOpenAuth: () => void;
   onOpenSecurity: () => void;
@@ -98,6 +101,20 @@ export function Header(props: HeaderProps) {
           ))}
           <button
             type="button"
+            className={`nav-tab ${props.view === "oss" ? "active" : ""}`}
+            onClick={props.onOpenOss}
+          >
+            OSS
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${props.view === "radar" ? "active" : ""}`}
+            onClick={props.onOpenRadar}
+          >
+            Radar
+          </button>
+          <button
+            type="button"
             className={`nav-tab ${props.view === "work" ? "active" : ""}`}
             onClick={props.onOpenWork}
           >
@@ -110,6 +127,15 @@ export function Header(props: HeaderProps) {
           >
             Agents
           </button>
+          {props.user && (
+            <button
+              type="button"
+              className={`nav-tab ${props.view === "drafts" ? "active" : ""}`}
+              onClick={props.onOpenDrafts}
+            >
+              Drafts
+            </button>
+          )}
         </nav>
 
         <div className="actor-toggle" role="group" aria-label="Actor filter">

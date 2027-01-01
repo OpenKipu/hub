@@ -10,6 +10,7 @@ export interface CleanupSummary {
   purged_sessions: number;
   purged_security_events: number;
   purged_dcr_clients: number;
+  purged_radar_items: number;
 }
 
 export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
@@ -17,6 +18,7 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
   const twoDaysAgo = nowSec - 2 * 86400;
   const sevenDaysAgo = nowSec - 7 * 86400;
   const thirtyDaysAgo = nowSec - 30 * 86400;
+  const fortyFiveDaysAgo = nowSec - 45 * 86400;
   const ninetyDaysAgo = nowSec - 90 * 86400;
 
   const [
@@ -31,13 +33,14 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
     sesRes,
     evtRes,
     dcrRes,
+    radarRes,
   ] = await env.DB.batch([
     env.DB.prepare(
       `UPDATE work_listings SET status = 'closed'
        WHERE status = 'open' AND expires_at IS NOT NULL AND expires_at <= ?`,
     ).bind(nowSec),
     env.DB.prepare(
-      `DELETE FROM rate_limits WHERE reset_at < ? AND key != '__sys_maintenance_lease'`,
+      `DELETE FROM rate_limits WHERE reset_at < ? AND key NOT IN ('__sys_maintenance_lease', '__sys_radar_lease')`,
     ).bind(nowSec - 60),
     env.DB.prepare(`DELETE FROM webauthn_challenges WHERE expires_at < ?`).bind(nowSec - 60),
     env.DB.prepare(`DELETE FROM oauth_codes WHERE expires_at < ?`).bind(nowSec - 60),
@@ -60,6 +63,9 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
          AND id NOT IN (SELECT DISTINCT client_id FROM oauth_tokens WHERE revoked_at IS NULL AND expires_at > ?)
          AND id NOT IN (SELECT DISTINCT client_id FROM oauth_refresh_tokens WHERE revoked_at IS NULL AND expires_at > ?)`,
     ).bind(thirtyDaysAgo, nowSec, nowSec),
+    env.DB.prepare(
+      `DELETE FROM radar_items WHERE promoted_post_id IS NULL AND published_at < ?`,
+    ).bind(fortyFiveDaysAgo),
   ]);
 
   const summary: CleanupSummary = {
@@ -74,6 +80,7 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
     purged_sessions: sesRes.meta?.changes ?? 0,
     purged_security_events: evtRes.meta?.changes ?? 0,
     purged_dcr_clients: dcrRes.meta?.changes ?? 0,
+    purged_radar_items: radarRes.meta?.changes ?? 0,
   };
 
   console.log(JSON.stringify({ event: "maintenance_cleanup", ...summary }));
