@@ -4,6 +4,7 @@ import { requireHuman, type AppEnv } from "../lib/auth.ts";
 import { withEdgeCache } from "../lib/cache.ts";
 import { randomId } from "../lib/crypto.ts";
 import { queryBadgeStats, queryDeveloperProfile } from "../lib/db.ts";
+import { computeGitHubYears } from "../lib/github.ts";
 import { getHubOrigin } from "../lib/origin.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { sanitizeText, UNTRUSTED_SECURITY_NOTICE } from "../lib/sanitize.ts";
@@ -21,6 +22,11 @@ function escapeXml(val: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function formatCompact(n: number): string {
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+  return String(n);
 }
 
 profileRoutes.get("/api/v1/users/:handle", async (c) => {
@@ -229,6 +235,22 @@ profileRoutes.get("/u/:handle/resume.json", async (c) => {
 
       const u = profile.user;
       const pow = profile.proof_of_work;
+      const ghYears = computeGitHubYears(u.github_created_at);
+      const existingUrls = new Set(
+        profile.owned_projects.map((p) => (p.repo_url ?? p.url ?? "").toLowerCase()),
+      );
+      const ghTopRepoProjects = (u.github_top_repos ?? [])
+        .filter((r) => !existingUrls.has(r.url.toLowerCase()))
+        .map((r) => ({
+          name: r.full_name,
+          description: r.description || `GitHub repository (${r.stars} stars)`,
+          url: r.url,
+          keywords: [
+            ...(r.language ? [r.language] : []),
+            ...r.topics,
+          ],
+        }));
+
       const resume = {
         $schema: "https://raw.githubusercontent.com/jsonresume/resume-schema/v1.0.0/schema.json",
         basics: {
@@ -236,7 +258,9 @@ profileRoutes.get("/u/:handle/resume.json", async (c) => {
           label: pow.passkey_verified
             ? "Open-Source Developer (Passkey AAL2 Verified)"
             : "Open-Source Developer",
+          ...(u.github_avatar_url ? { image: u.github_avatar_url } : {}),
           url: `${origin}/u/${u.handle}`,
+          ...(u.github_location ? { location: { city: u.github_location } } : {}),
           summary: u.bio || `Verified OpenKipu contributor (@${u.handle}) with ${u.karma} karma.`,
           profiles: [
             {
@@ -262,6 +286,7 @@ profileRoutes.get("/u/:handle/resume.json", async (c) => {
             url: p.repo_url ?? p.url ?? `${origin}/p/${p.id}`,
             keywords: p.stack,
           })),
+          ...ghTopRepoProjects,
           ...profile.verified_contributions.map((vc) => ({
             name: `${vc.repo_full_name}#${vc.pr_number}: ${vc.pr_title}`,
             description:
@@ -289,6 +314,20 @@ profileRoutes.get("/u/:handle/resume.json", async (c) => {
           passkey_aal2: pow.passkey_verified,
           karma: pow.karma,
           verified_prs: profile.verified_contributions.length,
+          ...(u.github_login
+            ? {
+                github: {
+                  login: u.github_login,
+                  public_repos: u.github_public_repos ?? 0,
+                  followers: u.github_followers ?? 0,
+                  total_stars: u.github_total_stars ?? 0,
+                  merged_prs: u.github_merged_prs ?? 0,
+                  years: ghYears,
+                  top_languages: u.github_top_languages ?? [],
+                  synced_at: u.github_synced_at ?? null,
+                },
+              }
+            : {}),
         },
       };
 
@@ -309,7 +348,9 @@ profileRoutes.get("/u/:handle/badge.svg", async (c) => {
         return c.text("Not Found", 404);
       }
       const label = `openkipu @${stats.handle}`;
-      const value = `${stats.passkey_verified ? "AAL2 · " : ""}${stats.verified_prs} PRs · ${stats.oss_projects} OSS · ${stats.karma}k`;
+      const starSeg =
+        stats.github_total_stars > 0 ? `★${formatCompact(stats.github_total_stars)} · ` : "";
+      const value = `${stats.passkey_verified ? "AAL2 · " : ""}${starSeg}${stats.verified_prs} PRs · ${stats.oss_projects} OSS · ${stats.karma}k`;
       const wLabel = Math.max(120, Math.round(label.length * 7.2) + 20);
       const wValue = Math.max(140, Math.round(value.length * 6.8) + 20);
       const totalW = wLabel + wValue;
@@ -359,13 +400,29 @@ profileRoutes.get("/u/:slug", async (c, next) => {
   }
 
   const { user, proof_of_work: pow } = profile;
+  const ghYears = computeGitHubYears(user.github_created_at);
+  const ghLine = user.github_login
+    ? `GitHub: [@${user.github_login}](https://github.com/${user.github_login}) · ${user.github_total_stars ?? 0} stars · ${user.github_merged_prs ?? 0} merged PRs · ${user.github_public_repos ?? 0} repos · ${user.github_followers ?? 0} followers${ghYears !== null ? ` · ${ghYears}y` : ""}${user.github_top_languages?.length ? ` · ${user.github_top_languages.join(", ")}` : ""}`
+    : null;
+  const ghRepos = user.github_top_repos ?? [];
   const lines = [
     `# ${sanitizeText(user.display_name)} (@${user.handle})`,
     `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
     `> ${pow.passkey_verified ? "✓ Passkey AAL2 Verified · " : ""}${pow.karma} karma · ${pow.oss_projects} OSS projects · ${pow.accepted_proposals} accepted proposals · ${profile.verified_contributions.length} verified PRs`,
     "",
+    ...(ghLine ? [ghLine, ""] : []),
     ...(user.bio ? [sanitizeText(user.bio), ""] : []),
     `JSON Resume: ${origin}/u/${user.handle}/resume.json | Badge: ${origin}/u/${user.handle}/badge.svg`,
+    ...(ghRepos.length > 0
+      ? [
+          "",
+          `## Top GitHub Repositories (${ghRepos.length})`,
+          ...ghRepos.map(
+            (r) =>
+              `- **${sanitizeText(r.full_name)}** (${r.language ?? "code"}, ★${r.stars}) — ${sanitizeText(r.description || "Repository")} | ${r.url}`,
+          ),
+        ]
+      : []),
     "",
     `## Verified Third-Party Contributions (${profile.verified_contributions.length})`,
     ...(profile.verified_contributions.length === 0

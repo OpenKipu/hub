@@ -6,18 +6,23 @@ import {
   deleteAccount,
   deletePasskey,
   fetchSecurityOverview,
+  formatCompactCount,
   passkeyRegisterOptions,
   passkeyRegisterVerify,
   plural,
+  requestGitHubLinkIntent,
   revokeOAuthGrant,
   revokeSession,
+  syncGitHubProfile,
   timeAgo,
+  unlinkGitHubAccount,
   updateProfile,
 } from "../lib/api.ts";
 
 interface SecurityPassportViewProps {
   user: UserProfile | null;
   hasPassword?: boolean;
+  githubEnabled?: boolean;
   onRefreshMe: () => Promise<void>;
   onBack: () => void;
   onLogout: () => void;
@@ -27,6 +32,7 @@ interface SecurityPassportViewProps {
 export function SecurityPassportView({
   user,
   hasPassword,
+  githubEnabled = false,
   onRefreshMe,
   onBack,
   onLogout,
@@ -72,6 +78,75 @@ export function SecurityPassportView({
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const ghErr = params.get("github_error");
+    const ghLinked = params.get("github_linked");
+    if (!ghErr && !ghLinked) return;
+
+    if (ghLinked === "1") {
+      setNotice("GitHub account linked and public developer work imported.");
+    } else if (ghErr === "already_linked") {
+      setError("That GitHub account is already linked to another OpenKipu user.");
+    } else if (ghErr === "link_expired") {
+      setError("GitHub linking session expired. Please try linking again.");
+    } else if (ghErr === "cancelled") {
+      setError("GitHub authorization was cancelled.");
+    }
+    params.delete("github_error");
+    params.delete("github_linked");
+    const qs = params.toString();
+    window.history.replaceState({}, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+  }, []);
+
+  async function handleLinkGitHub() {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const { authorize_url } = await requestGitHubLinkIntent("/security");
+      window.location.assign(authorize_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start GitHub linking");
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncGitHub() {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const res = await syncGitHubProfile();
+      await onRefreshMe();
+      await load();
+      setNotice(
+        `GitHub profile synced${res.imported_prs > 0 ? ` (${res.imported_prs} merged PRs updated)` : ""}.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to sync GitHub profile");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUnlinkGitHub() {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await unlinkGitHubAccount();
+      await onRefreshMe();
+      await load();
+      setNotice("GitHub account unlinked.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to unlink GitHub account");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleAddPasskey(e: React.FormEvent) {
     e.preventDefault();
@@ -260,6 +335,84 @@ export function SecurityPassportView({
         <div className="empty-state">Loading security settings...</div>
       ) : data ? (
         <>
+          <section className="section-block">
+            <div className="section-heading">
+              <span>Connected GitHub Identity</span>
+            </div>
+            {user.github_login ? (
+              <div className="proposal-mini" style={{ flexWrap: "wrap", gap: 10 }}>
+                <div>
+                  <div className="post-title-line">
+                    <span className="dev-badge">GitHub Verified</span>
+                    <a
+                      href={`https://github.com/${encodeURIComponent(user.github_login)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="md-link"
+                    >
+                      @{user.github_login} ↗
+                    </a>
+                  </div>
+                  <div className="post-meta-line">
+                    <span>★ {formatCompactCount(user.github_total_stars)} stars</span>
+                    <span className="meta-sep">·</span>
+                    <span>{formatCompactCount(user.github_merged_prs)} merged PRs</span>
+                    <span className="meta-sep">·</span>
+                    <span>{formatCompactCount(user.github_public_repos)} repos</span>
+                    {user.github_synced_at && (
+                      <>
+                        <span className="meta-sep">·</span>
+                        <span>synced {timeAgo(user.github_synced_at)}</span>
+                      </>
+                    )}
+                  </div>
+                  {!hasPassword && data.passkeys.length === 0 && (
+                    <div className="post-meta-line" style={{ color: "var(--accent)", marginTop: 4 }}>
+                      Add a Passkey or backup password before unlinking GitHub so you keep access.
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy}
+                    onClick={handleSyncGitHub}
+                  >
+                    ↻ Sync GitHub
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-red"
+                    disabled={busy || (!hasPassword && data.passkeys.length === 0)}
+                    onClick={handleUnlinkGitHub}
+                  >
+                    Unlink
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="proposal-mini" style={{ flexWrap: "wrap", gap: 10 }}>
+                <div className="post-meta-line">
+                  Link GitHub with minimal <code>read:user</code> scope to verify your developer
+                  experience, repos, and merged PRs across OpenKipu.
+                </div>
+                {githubEnabled ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={busy}
+                    onClick={handleLinkGitHub}
+                  >
+                    Link GitHub Account
+                  </button>
+                ) : (
+                  <span className="post-domain">GitHub OAuth not enabled on this instance</span>
+                )}
+              </div>
+            )}
+          </section>
+
           <section className="section-block">
             <div className="section-heading">
               <span>FIDO2 Passkeys ({data.passkeys.length})</span>

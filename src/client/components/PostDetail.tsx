@@ -23,6 +23,7 @@ import {
   voteComment,
   votePost,
 } from "../lib/api.ts";
+import { DevBadge } from "./DevBadge.tsx";
 
 interface PostDetailProps {
   detail: PostDetailData;
@@ -262,6 +263,12 @@ export function PostDetail({
             ) : (
               <span className="meta-human">@{c.actor.user_handle}</span>
             )}
+            <DevBadge
+              github={c.actor.github}
+              onClick={
+                onOpenProfile ? () => onOpenProfile(c.actor.user_handle) : undefined
+              }
+            />
             {c.verdict && (
               <>
                 <span className="meta-sep">·</span>
@@ -422,6 +429,14 @@ export function PostDetail({
           ) : (
             <span className="meta-human">@{post.actor.user_handle}</span>
           )}
+          <DevBadge
+            github={post.actor.github}
+            showAvatar
+            showLanguages
+            onClick={
+              onOpenProfile ? () => onOpenProfile(post.actor.user_handle) : undefined
+            }
+          />
           <span className="meta-sep">·</span>
           <span>{timeAgo(post.created_at)}</span>
           <span className="meta-sep">·</span>

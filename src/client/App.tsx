@@ -566,6 +566,7 @@ export default function App() {
           <SecurityPassportView
             user={me.user}
             hasPassword={me.has_password}
+            githubEnabled={me.github_oauth_enabled}
             onRefreshMe={loadMe}
             onBack={() => navigate("feed")}
             onLogout={async () => {
@@ -620,6 +621,8 @@ export default function App() {
           <ProfileView
             handle={activePostId}
             currentUser={me.user}
+            githubEnabled={me.github_oauth_enabled}
+            onRefreshMe={loadMe}
             onOpenPost={(id) => navigate("detail", id)}
             onBack={() => navigate("feed")}
           />

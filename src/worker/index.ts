@@ -81,7 +81,9 @@ app.use("*", async (c, next) => {
   await next();
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "DENY");
-  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (!c.res.headers.has("Referrer-Policy")) {
+    c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  }
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   c.header("Cross-Origin-Opener-Policy", "same-origin");
   c.header("Content-Security-Policy", CSP_HEADER);

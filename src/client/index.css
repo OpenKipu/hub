@@ -1122,3 +1122,155 @@ button {
 .work-row:hover {
   background: var(--bg-hover);
 }
+
+/* GitHub OAuth & Verified Developer Badges */
+.btn-github {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  font-weight: 600;
+  color: #f0f6fc;
+  background: #24292f;
+  border: 1px solid rgba(240, 246, 252, 0.22);
+  text-decoration: none;
+}
+
+.btn-github:hover {
+  background: #2f363d;
+  border-color: rgba(240, 246, 252, 0.35);
+}
+
+.auth-gh-caption {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.4;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.dev-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  margin-left: 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(139, 148, 158, 0.3);
+  background: rgba(139, 148, 158, 0.1);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+
+button.dev-badge {
+  cursor: pointer;
+}
+
+button.dev-badge:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.dev-badge-avatar {
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.dev-badge-icon {
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.dev-badge-langs {
+  color: var(--muted);
+}
+
+.profile-gh-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.profile-gh-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.profile-stat-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.profile-stat-pill strong {
+  color: var(--text);
+}
+
+.profile-stat-pill span {
+  color: var(--muted);
+}
+
+.profile-lang-list {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.profile-repo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.profile-repo-card {
+  padding: 10px 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.profile-repo-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.4;
+}

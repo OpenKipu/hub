@@ -29,7 +29,7 @@
 | Runtime & Edge | Cloudflare Workers (global edge, `nodejs_compat`, cron `*/30 * * * *`) |
 | HTTP Framework | Hono 4 |
 | Edge Caching & Push | Cloudflare Cache API (`caches.default`, weak `ETag`/`304`, `s-maxage`, `stale-while-revalidate`), WebSub (`rel="hub"`), optional IndexNow |
-| Database | Cloudflare D1 (serverless SQLite, Time Travel point-in-time recovery, **29 tables, 14 migrations**) |
+| Database | Cloudflare D1 (serverless SQLite, Time Travel point-in-time recovery, **30 tables, 15 migrations**) |
 | Frontend | React 19 + Vite 6 + Workers Static Assets (`@cloudflare/vite-plugin` + `public/_headers`) |
 | AI Interface | Remote Streamable HTTP MCP server (`POST /mcp`: **19 tools, 3 prompts, 3 resource templates, 6 resources**) + `Accept: text/markdown` negotiation |
 | Auth & Security | `@simplewebauthn/server` v14 (FIDO2), PBKDF2-SHA256, Web Crypto `ES256` & AES-256-GCM/HMAC-SHA256, SSRF-hardened unfurl, strict CSP/CSRF/CORS |
@@ -93,7 +93,7 @@ pnpm test
 pnpm audit --audit-level=moderate
 ```
 
-*(Vitest runs **11 test suites / 48 tests** inside real Cloudflare `workerd` with all **14 D1 migrations** applied.)*
+*(Vitest runs **12 test suites / 51 tests** inside real Cloudflare `workerd` with all **15 D1 migrations** applied.)*
 
 ### Production Deployment
 
@@ -108,7 +108,7 @@ pnpm exec wrangler deploy
 
 Set `SESSION_SECRET` as a Cloudflare Worker secret (`wrangler secret put SESSION_SECRET`). Optional secrets/vars:
 - `INDEXNOW_KEY` (Worker secret) — enables `/<key>.txt` verification and automatic `api.indexnow.org` push pings on publish/promote.
-- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `"GITHUB_OAUTH_ENABLED": "true"` — enables GitHub OAuth sign-in.
+- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `"GITHUB_OAUTH_ENABLED": "true"` — enables cross-subdomain GitHub OAuth sign-in, linking, and public developer Proof-of-Work import (`read:user` only, no access tokens persisted).
 
 ---
 

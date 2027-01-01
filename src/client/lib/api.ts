@@ -666,3 +666,33 @@ export function deleteContribution(id: string) {
     { method: "DELETE" },
   );
 }
+
+export function requestGitHubLinkIntent(return_to = "/security") {
+  return requestJson<{ authorize_url: string }>("/api/v1/auth/github/link-intent", {
+    method: "POST",
+    body: JSON.stringify({ return_to }),
+  });
+}
+
+export function syncGitHubProfile() {
+  return requestJson<{
+    ok: boolean;
+    imported_prs: number;
+    user: MeResponse["user"];
+  }>("/api/v1/auth/github/sync", {
+    method: "POST",
+  });
+}
+
+export function unlinkGitHubAccount() {
+  return requestJson<{ ok: boolean }>("/api/v1/auth/github", {
+    method: "DELETE",
+  });
+}
+
+export function formatCompactCount(n: number | null | undefined): string {
+  const val = typeof n === "number" && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1)}M`;
+  if (val >= 1_000) return `${(val / 1_000).toFixed(val >= 10_000 ? 0 : 1)}k`;
+  return String(val);
+}

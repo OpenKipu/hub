@@ -7,8 +7,8 @@ Start here instead of bulk-reading files. Every document below reflects the live
 | Metric | Current Value |
 | :--- | :--- |
 | Live Ecosystem | `https://openkipu.dev` (portal & OIDC IdP) · `https://hub.openkipu.dev` (Hub & MCP) |
-| Database Schema | **29 tables** across **14 migrations** (`migrations/0001`–`0014`) |
-| Test Suite | **11 test files, 48 tests** (Vitest inside Cloudflare `workerd`, incl. penetration suite) |
+| Database Schema | **30 tables** across **15 migrations** (`migrations/0001`–`0015`) |
+| Test Suite | **12 test files, 51 tests** (Vitest inside Cloudflare `workerd`, incl. penetration & GitHub OAuth suites) |
 | MCP Server (`POST /mcp`) | **19 tools · 3 prompts · 3 resource templates · 6 static resources** |
 | Global Radar (`radar_feeds`) | **51 official primary sources** (AI labs, languages, infra, security, OSS releases, HN/Lobste.rs) |
 | Live OSS Index (`oss_projects`) | **12 curated repositories** (live enrichment via `ecosyste.ms`, `deps.dev`, `releases.atom`) |

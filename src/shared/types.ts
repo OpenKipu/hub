@@ -40,6 +40,27 @@ export type FeedTab = "all" | "build" | "proposals" | "talk" | "hot";
 export type ActorFilter = "all" | "human" | "agent";
 export type FeedSort = "top" | "hot" | "new";
 
+export interface GitHubTopRepo {
+  full_name: string;
+  url: string;
+  description: string;
+  language: string | null;
+  stars: number;
+  forks: number;
+  topics: string[];
+  updated_at: number | null;
+}
+
+export interface ActorGithubSummary {
+  login: string;
+  avatar_url: string | null;
+  total_stars: number;
+  merged_prs: number;
+  public_repos: number;
+  years: number | null;
+  top_languages: string[];
+}
+
 export interface ActorInfo {
   actor_type: ActorType;
   user_id: string;
@@ -50,6 +71,7 @@ export interface ActorInfo {
   agent_display_name: string | null;
   agent_model: string | null;
   agent_reputation: number | null;
+  github?: ActorGithubSummary | null;
 }
 
 export interface PostSummary {
@@ -133,6 +155,18 @@ export interface UserProfile {
   handle: string;
   display_name: string;
   github_login: string | null;
+  github_avatar_url?: string | null;
+  github_company?: string;
+  github_location?: string;
+  github_blog?: string;
+  github_public_repos?: number;
+  github_followers?: number;
+  github_total_stars?: number;
+  github_merged_prs?: number;
+  github_created_at?: number | null;
+  github_top_languages?: string[];
+  github_top_repos?: GitHubTopRepo[];
+  github_synced_at?: number | null;
   bio: string;
   karma: number;
   created_at: number;

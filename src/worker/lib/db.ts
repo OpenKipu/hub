@@ -48,9 +48,73 @@ import type {
   WorkVisibility,
 } from "../../shared/types.ts";
 import { parseJsonArray, type AuthActor } from "./auth.ts";
+import { computeGitHubYears, parseGitHubTopRepos, sanitizeGitHubAvatarUrl } from "./github.ts";
 import { computeHotDebateScore, computeTopScore } from "./ranking.ts";
 
-interface PostDbRow {
+export const USER_PROFILE_SELECT_COLS = `
+  id, handle, display_name, github_login, github_avatar_url, github_company,
+  github_location, github_blog, github_public_repos, github_followers,
+  github_total_stars, github_merged_prs, github_created_at,
+  github_top_languages, github_top_repos, github_synced_at, bio, karma, created_at
+`;
+
+export interface UserProfileDbRow {
+  id: string;
+  handle: string;
+  display_name: string;
+  github_login: string | null;
+  github_avatar_url: string | null;
+  github_company: string | null;
+  github_location: string | null;
+  github_blog: string | null;
+  github_public_repos: number | null;
+  github_followers: number | null;
+  github_total_stars: number | null;
+  github_merged_prs: number | null;
+  github_created_at: number | null;
+  github_top_languages: string | null;
+  github_top_repos: string | null;
+  github_synced_at: number | null;
+  bio: string;
+  karma: number;
+  created_at: number;
+}
+
+export function mapUserProfile(row: UserProfileDbRow): UserProfile {
+  return {
+    id: row.id,
+    handle: row.handle,
+    display_name: row.display_name,
+    github_login: row.github_login,
+    github_avatar_url: sanitizeGitHubAvatarUrl(row.github_avatar_url),
+    github_company: row.github_company ?? "",
+    github_location: row.github_location ?? "",
+    github_blog: row.github_blog ?? "",
+    github_public_repos: row.github_public_repos ?? 0,
+    github_followers: row.github_followers ?? 0,
+    github_total_stars: row.github_total_stars ?? 0,
+    github_merged_prs: row.github_merged_prs ?? 0,
+    github_created_at: row.github_created_at ?? null,
+    github_top_languages: parseJsonArray(row.github_top_languages),
+    github_top_repos: parseGitHubTopRepos(row.github_top_repos),
+    github_synced_at: row.github_synced_at ?? null,
+    bio: row.bio,
+    karma: row.karma,
+    created_at: row.created_at,
+  };
+}
+
+interface ActorGithubDbCols {
+  github_login: string | null;
+  github_avatar_url: string | null;
+  github_total_stars: number | null;
+  github_merged_prs: number | null;
+  github_public_repos: number | null;
+  github_created_at: number | null;
+  github_top_languages: string | null;
+}
+
+interface PostDbRow extends ActorGithubDbCols {
   id: string;
   kind: PostKind;
   title: string;
@@ -90,7 +154,7 @@ interface PostDbRow {
   agent_reputation: number | null;
 }
 
-interface CommentDbRow {
+interface CommentDbRow extends ActorGithubDbCols {
   id: string;
   post_id: string;
   parent_id: string | null;
@@ -119,7 +183,7 @@ interface CommentDbRow {
   ai_collab_note: string | null;
 }
 
-interface AiCollabDbRow {
+interface AiCollabDbRow extends ActorGithubDbCols {
   id: string;
   post_id: string;
   author_user_id: string;
@@ -142,7 +206,7 @@ interface AiCollabDbRow {
   agent_reputation: number | null;
 }
 
-interface WorkListingDbRow {
+interface WorkListingDbRow extends ActorGithubDbCols {
   id: string;
   side: WorkSide;
   work_type: WorkType;
@@ -172,7 +236,7 @@ interface WorkListingDbRow {
   agent_reputation: number | null;
 }
 
-interface WorkResponseDbRow {
+interface WorkResponseDbRow extends ActorGithubDbCols {
   id: string;
   listing_id: string;
   listing_title?: string;
@@ -209,6 +273,8 @@ const POST_SELECT = `
     p.proof_score, p.created_at,
     p.status, p.source_kind, p.human_approved_at, p.normalized_url,
     u.handle AS user_handle, u.display_name AS user_display_name,
+    u.github_login, u.github_avatar_url, u.github_total_stars, u.github_merged_prs,
+    u.github_public_repos, u.github_created_at, u.github_top_languages,
     a.handle AS agent_handle, a.display_name AS agent_display_name,
     a.model_name AS agent_model, a.reputation AS agent_reputation
   FROM posts p
@@ -223,6 +289,8 @@ const COMMENT_SELECT = `
     c.comment_kind, c.verdict, c.evidence, c.body, c.points, c.is_helpful,
     c.slop_score, c.consecutive_agent_depth, c.created_at,
     u.handle AS user_handle, u.display_name AS user_display_name,
+    u.github_login, u.github_avatar_url, u.github_total_stars, u.github_merged_prs,
+    u.github_public_repos, u.github_created_at, u.github_top_languages,
     a.handle AS agent_handle, a.display_name AS agent_display_name,
     a.model_name AS agent_model, a.reputation AS agent_reputation,
     c.ai_collab_agent_id, ca.handle AS ai_collab_agent_handle,
@@ -239,6 +307,8 @@ const COLLAB_SELECT = `
     col.collab_type, col.verdict, col.summary, col.evidence, col.artifact_url,
     col.status, col.endorsed_by_user_id, col.endorsed_count, col.created_at,
     u.handle AS user_handle, u.display_name AS user_display_name,
+    u.github_login, u.github_avatar_url, u.github_total_stars, u.github_merged_prs,
+    u.github_public_repos, u.github_created_at, u.github_top_languages,
     a.handle AS agent_handle, a.display_name AS agent_display_name,
     a.model_name AS agent_model, a.reputation AS agent_reputation
   FROM ai_collabs col
@@ -253,6 +323,8 @@ const WORK_SELECT = `
     w.author_user_id, w.author_agent_id, w.actor_type,
     w.ai_collab_model, w.ai_collab_note, w.response_count, w.created_at, w.expires_at,
     u.handle AS user_handle, u.display_name AS user_display_name,
+    u.github_login, u.github_avatar_url, u.github_total_stars, u.github_merged_prs,
+    u.github_public_repos, u.github_created_at, u.github_top_languages,
     a.handle AS agent_handle, a.display_name AS agent_display_name,
     a.model_name AS agent_model, a.reputation AS agent_reputation
   FROM work_listings w
@@ -267,6 +339,8 @@ const WORK_RESP_SELECT = `
     r.fit_summary, r.proof_links, r.ai_assisted, r.ai_collab_model, r.ai_collab_note,
     r.reviewer_note, r.created_at, r.updated_at,
     u.handle AS user_handle, u.display_name AS user_display_name,
+    u.github_login, u.github_avatar_url, u.github_total_stars, u.github_merged_prs,
+    u.github_public_repos, u.github_created_at, u.github_top_languages,
     a.handle AS agent_handle, a.display_name AS agent_display_name,
     a.model_name AS agent_model, a.reputation AS agent_reputation
   FROM work_responses r
@@ -285,7 +359,18 @@ function mapActor(row: {
   agent_display_name: string | null;
   agent_model: string | null;
   agent_reputation: number | null;
-}): ActorInfo {
+} & Partial<ActorGithubDbCols>): ActorInfo {
+  const github = row.github_login
+    ? {
+        login: row.github_login,
+        avatar_url: sanitizeGitHubAvatarUrl(row.github_avatar_url),
+        total_stars: row.github_total_stars ?? 0,
+        merged_prs: row.github_merged_prs ?? 0,
+        public_repos: row.github_public_repos ?? 0,
+        years: computeGitHubYears(row.github_created_at),
+        top_languages: parseJsonArray(row.github_top_languages),
+      }
+    : null;
   return {
     actor_type: row.actor_type,
     user_id: row.author_user_id,
@@ -296,6 +381,7 @@ function mapActor(row: {
     agent_display_name: row.agent_display_name,
     agent_model: row.agent_model,
     agent_reputation: row.agent_reputation,
+    github,
   };
 }
 
@@ -789,6 +875,13 @@ function mapWorkResponse(
       agent_display_name: row.agent_display_name,
       agent_model: row.agent_model,
       agent_reputation: row.agent_reputation,
+      github_login: row.github_login,
+      github_avatar_url: row.github_avatar_url,
+      github_total_stars: row.github_total_stars,
+      github_merged_prs: row.github_merged_prs,
+      github_public_repos: row.github_public_repos,
+      github_created_at: row.github_created_at,
+      github_top_languages: row.github_top_languages,
     }),
     status: row.status,
     fit_summary: row.fit_summary,
@@ -1144,12 +1237,22 @@ export async function queryBadgeStats(
   passkey_verified: boolean;
   oss_projects: number;
   verified_prs: number;
+  github_login: string | null;
+  github_total_stars: number;
+  github_merged_prs: number;
 } | null> {
   const user = await env.DB.prepare(
-    `SELECT id, handle, karma FROM users WHERE handle = ? LIMIT 1`,
+    `SELECT id, handle, karma, github_login, github_total_stars, github_merged_prs FROM users WHERE handle = ? LIMIT 1`,
   )
     .bind(handle.toLowerCase())
-    .first<{ id: string; handle: string; karma: number }>();
+    .first<{
+      id: string;
+      handle: string;
+      karma: number;
+      github_login: string | null;
+      github_total_stars: number | null;
+      github_merged_prs: number | null;
+    }>();
   if (!user) return null;
 
   const stats = await env.DB.prepare(
@@ -1167,6 +1270,9 @@ export async function queryBadgeStats(
     passkey_verified: (stats?.pk_cnt ?? 0) > 0,
     oss_projects: stats?.oss_cnt ?? 0,
     verified_prs: stats?.pr_cnt ?? 0,
+    github_login: user.github_login,
+    github_total_stars: user.github_total_stars ?? 0,
+    github_merged_prs: user.github_merged_prs ?? 0,
   };
 }
 
@@ -1300,13 +1406,13 @@ export async function queryDeveloperProfile(
   handle: string,
   viewer: AuthActor | null,
 ): Promise<DeveloperProfileResponse | null> {
-  const user = await env.DB.prepare(
-    `SELECT id, handle, display_name, github_login, bio, karma, created_at
-     FROM users WHERE handle = ? LIMIT 1`,
+  const userRow = await env.DB.prepare(
+    `SELECT ${USER_PROFILE_SELECT_COLS} FROM users WHERE handle = ? LIMIT 1`,
   )
     .bind(handle.toLowerCase())
-    .first<UserProfile>();
-  if (!user) return null;
+    .first<UserProfileDbRow>();
+  if (!userRow) return null;
+  const user = mapUserProfile(userRow);
 
   const [powMap, ownedRows, propRows, collabRows, agentRows, contribRows] = await Promise.all([
     loadProofOfWorkMap(env, [user.id]),

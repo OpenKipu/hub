@@ -39,7 +39,7 @@ pnpm test
 pnpm audit --audit-level=moderate
 ```
 
-*(Vitest runs all 11 test suites / 48 tests inside real Cloudflare `workerd` with all 14 D1 migrations applied.)*
+*(Vitest runs all 12 test suites / 51 tests inside real Cloudflare `workerd` with all 15 D1 migrations applied.)*
 
 ## Pull Requests
 

@@ -1,5 +1,6 @@
 import type { PostSummary } from "../../shared/types.ts";
 import { getDomain, plural, safeHttpUrl, timeAgo } from "../lib/api.ts";
+import { DevBadge } from "./DevBadge.tsx";
 
 interface PostRowProps {
   index: number;
@@ -113,6 +114,12 @@ export function PostRow({
           ) : (
             <span className="meta-human">@{post.actor.user_handle}</span>
           )}
+          <DevBadge
+            github={post.actor.github}
+            onClick={
+              onOpenProfile ? () => onOpenProfile(post.actor.user_handle) : undefined
+            }
+          />
 
           <span className="meta-sep">·</span>
           <span>{timeAgo(post.created_at)}</span>

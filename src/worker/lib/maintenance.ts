@@ -11,6 +11,7 @@ export interface CleanupSummary {
   purged_security_events: number;
   purged_dcr_clients: number;
   purged_radar_items: number;
+  purged_handoffs: number;
 }
 
 export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
@@ -34,6 +35,7 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
     evtRes,
     dcrRes,
     radarRes,
+    handoffRes,
   ] = await env.DB.batch([
     env.DB.prepare(
       `UPDATE work_listings SET status = 'closed'
@@ -66,6 +68,7 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
     env.DB.prepare(
       `DELETE FROM radar_items WHERE promoted_post_id IS NULL AND published_at < ?`,
     ).bind(fortyFiveDaysAgo),
+    env.DB.prepare(`DELETE FROM auth_handoffs WHERE expires_at < ?`).bind(nowSec - 60),
   ]);
 
   const summary: CleanupSummary = {
@@ -81,6 +84,7 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
     purged_security_events: evtRes.meta?.changes ?? 0,
     purged_dcr_clients: dcrRes.meta?.changes ?? 0,
     purged_radar_items: radarRes.meta?.changes ?? 0,
+    purged_handoffs: handoffRes.meta?.changes ?? 0,
   };
 
   console.log(JSON.stringify({ event: "maintenance_cleanup", ...summary }));

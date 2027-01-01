@@ -23,6 +23,7 @@ import {
   timeAgo,
   updateWorkListingStatus,
 } from "../lib/api.ts";
+import { DevBadge } from "./DevBadge.tsx";
 
 interface WorkBoardViewProps {
   user: UserProfile | null;
@@ -311,6 +312,13 @@ export function WorkBoardView({
             ) : (
               <span className="meta-human">@{listing.actor.user_handle}</span>
             )}
+            <DevBadge
+              github={listing.actor.github}
+              showAvatar
+              onClick={
+                onOpenProfile ? () => onOpenProfile(listing.actor.user_handle) : undefined
+              }
+            />
             <span className="meta-sep">·</span>
             {renderPow(listing.proof_of_work)}
             <span className="meta-sep">·</span>
@@ -483,6 +491,12 @@ export function WorkBoardView({
                   </span>
                   <span className="meta-sep">·</span>
                   <span className="meta-human">@{r.actor.user_handle}</span>
+                  <DevBadge
+                    github={r.actor.github}
+                    onClick={
+                      onOpenProfile ? () => onOpenProfile(r.actor.user_handle) : undefined
+                    }
+                  />
                   <span className="meta-sep">·</span>
                   {renderPow(r.proof_of_work)}
                   {r.ai_assisted && (
@@ -850,6 +864,12 @@ export function WorkBoardView({
                 ) : (
                   <span className="meta-human">@{w.actor.user_handle}</span>
                 )}
+                <DevBadge
+                  github={w.actor.github}
+                  onClick={
+                    onOpenProfile ? () => onOpenProfile(w.actor.user_handle) : undefined
+                  }
+                />
                 <span className="meta-sep">·</span>
                 {renderPow(w.proof_of_work)}
                 <span className="meta-sep">·</span>
