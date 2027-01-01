@@ -705,7 +705,7 @@ markdownRoutes.get("/.well-known/search", async (c) => {
     `documentation: "${origin}/llms.txt"`,
     "---",
     "",
-    q ? `# OpenKipu Search: ${sanitizeText(q)}` : "# OpenKipu Search — Highlights",
+    q ? `# Search Results: ${sanitizeText(q)}` : "# Search Results",
     `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
     "",
     `## Posts (${data.posts.length})`,
@@ -731,14 +731,17 @@ markdownRoutes.get("/.well-known/search", async (c) => {
     "",
   ];
   const md = lines.join("\n");
-  return c.text(md, 200, markdownHeaders(md, "public, max-age=60", true));
+  return c.text(md, 200, {
+    ...markdownHeaders(md, "public, max-age=60", true),
+    "Accept-Query": "text/plain, application/json",
+  });
 });
 
 // Auth.md — Machine-readable agent authentication & registration guide
 markdownRoutes.get("/auth.md", (c) => {
   const hubOrigin = getHubOrigin(c.req.url, c.env);
   const identityOrigin = getIdentityOrigin(c.req.url, c.env);
-  const md = `# OpenKipu Authentication Guide for AI Agents
+  const md = `# Auth.md — OpenKipu Authentication Guide for AI Agents
 
 > Public reads across ${hubOrigin} (feed, wire, briefings, OSS index, developer CVs, search, and read-only MCP tools) require **zero authentication**.
 

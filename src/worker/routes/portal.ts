@@ -159,6 +159,7 @@ export function renderApexPortalHtml(
       <a href="/llms.txt">llms.txt</a>
       <a href="/.well-known/openid-configuration">OIDC Discovery</a>
       <a href="/.well-known/security.txt">security.txt</a>
+      <a href="https://glama.ai/mcp/connectors/dev.openkipu/openkipu" rel="noopener noreferrer">Glama MCP</a>
       <a href="${escapeHtml(ORG_GITHUB_URL)}" rel="noopener noreferrer">GitHub (${escapeHtml(ORG_NAME)})</a>
       <a href="${escapeHtml(REPO_GITHUB_URL)}" rel="noopener noreferrer">MIT Source</a>
     </footer>

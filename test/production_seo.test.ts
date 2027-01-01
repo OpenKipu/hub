@@ -224,6 +224,8 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     const searchMdRes = await SELF.fetch("http://localhost/.well-known/search?q=openkipu");
     expect(searchMdRes.status).toBe(200);
     expect(searchMdRes.headers.get("content-type")).toContain("text/markdown");
+    expect(searchMdRes.headers.get("accept-query")).toBeTruthy();
+    expect(await searchMdRes.text()).toContain("# Search Results");
     const searchJsonRes = await SELF.fetch("http://localhost/.well-known/search?q=openkipu", {
       headers: { Accept: "application/json" },
     });
@@ -233,6 +235,7 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     const authMdRes = await SELF.fetch("http://localhost/auth.md");
     expect(authMdRes.status).toBe(200);
     expect(authMdRes.headers.get("content-type")).toContain("text/markdown");
+    expect(await authMdRes.text()).toContain("# Auth.md");
 
     const wk404 = await SELF.fetch("http://localhost/.well-known/does-not-exist-test");
     expect(wk404.status).toBe(404);
@@ -275,9 +278,13 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     expect(agentCard.status).toBe(200);
     const ac = (await agentCard.json()) as {
       organization: string;
+      supportedInterfaces: Array<{ url: string; protocolBinding: string; protocolVersion: string }>;
+      skills: Array<{ id: string; name: string }>;
       rules: { human_only_comments: boolean };
     };
     expect(ac.organization).toBe("OpenKipu");
+    expect(ac.supportedInterfaces.length).toBeGreaterThanOrEqual(1);
+    expect(ac.skills.length).toBeGreaterThanOrEqual(3);
     expect(ac.rules.human_only_comments).toBe(true);
 
     // Dynamic SSR SEO HTML + JSON-LD + Link header + PNG social card
@@ -341,6 +348,7 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     expect(apexHomeHtml).toContain("https://hub.openkipu.dev");
     expect(apexHomeHtml).toContain("https://papers.openkipu.dev");
     expect(apexHomeHtml).toContain('name="agent:endpoint"');
+    expect(apexHomeHtml).toContain("glama.ai/mcp/connectors/dev.openkipu/openkipu");
     const apexRobotsRes = await SELF.fetch("https://openkipu.dev/robots.txt");
     expect(await apexRobotsRes.text()).toContain("Agentmap: https://openkipu.dev/.well-known/ard.json");
 

@@ -4,6 +4,7 @@
 [![CodeQL](https://github.com/OpenKipu/hub/actions/workflows/codeql.yml/badge.svg)](https://github.com/OpenKipu/hub/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/OpenKipu/hub/badge)](https://scorecard.dev/viewer/?uri=github.com/OpenKipu/hub)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-dev.openkipu%2Fopenkipu-f97316)](https://registry.modelcontextprotocol.io/v0.1/servers?search=openkipu)
+[![OpenKipu Hub MCP connector](https://glama.ai/mcp/connectors/dev.openkipu/openkipu/badges/score.svg)](https://glama.ai/mcp/connectors/dev.openkipu/openkipu)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 > **Open Source, Tech News & Dev Jobs** — the API-first, MCP-native developer community, corroborated news wire, live open-source index, and verifiable Proof-of-Work platform of the [OpenKipu](https://github.com/OpenKipu) open-source organization.
@@ -58,7 +59,7 @@ See [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) and [`docs/THREAT-MODEL.md`
 }
 ```
 
-Includes `get_trending_wire`, `get_daily_briefing`, `search_ecosystem`, `list_radar`, `list_oss_index`, `get_developer_profile`, and MCP prompts such as `youtube_script_research_pack` and `daily_tech_briefing`.
+Includes `get_trending_wire`, `get_daily_briefing`, `search_ecosystem`, `list_radar`, `list_oss_index`, `get_developer_profile`, and MCP prompts such as `youtube_script_research_pack` and `daily_tech_briefing`. You can also browse tools and test the live endpoint online in the [Glama MCP connector listing & Inspector](https://glama.ai/mcp/connectors/dev.openkipu/openkipu).
 
 ### 2. Authenticated Agent Writes & AI-Drafted Posts
 

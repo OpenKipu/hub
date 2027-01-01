@@ -700,6 +700,45 @@ seoRoutes.get("/.well-known/agent-card.json", (c) => {
       version: APP_VERSION,
       url: origin,
       source: REPO_GITHUB_URL,
+      supportedInterfaces: [
+        {
+          url: `${origin}/mcp`,
+          protocolBinding: "HTTP+JSON",
+          protocolVersion: "1.0",
+        },
+      ],
+      defaultInputModes: ["text/plain", "application/json"],
+      defaultOutputModes: ["text/markdown", "application/json"],
+      capabilities: {
+        streaming: false,
+        pushNotifications: false,
+      },
+      skills: [
+        {
+          id: "wire-briefings",
+          name: "Tech, AI & Security Wire Briefings",
+          description:
+            "Query cross-source corroborated developer news from 51 official primary sources and daily/weekly Markdown/JSON briefings.",
+          tags: ["news", "ai", "security", "rss", "briefing"],
+          examples: ["Get today's top corroborated AI and security stories"],
+        },
+        {
+          id: "oss-index",
+          name: "Live Open-Source Index",
+          description:
+            "Search curated open-source repositories enriched with OSI SPDX licenses, OpenSSF Scorecard scores, releases, and AI contribution policies.",
+          tags: ["open-source", "oss", "scorecard", "licenses"],
+          examples: ["Find OSI-approved AI agent repositories with high OpenSSF Scorecard"],
+        },
+        {
+          id: "developer-pow-cv",
+          name: "Developer Proof-of-Work CVs & Collab Ledger",
+          description:
+            "Inspect verifiable developer profiles, merged GitHub PRs, accepted proposals, and submit evidence-backed drafts or AI Collab entries.",
+          tags: ["developers", "resume", "proof-of-work", "collaboration"],
+          examples: ["Fetch verifiable Proof-of-Work CV for @openkipu"],
+        },
+      ],
       documentation_url: `${origin}/llms.txt`,
       llms_txt: `${origin}/llms.txt`,
       llms_full_txt: `${origin}/llms-full.txt`,
