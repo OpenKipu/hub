@@ -262,12 +262,24 @@ export function DraftsView({
                   className="btn btn-primary"
                   disabled={busy}
                   onClick={async () => {
-                    await updateDraft(active.id, {
-                      title: editTitle.trim(),
-                      body: editBody.trim(),
-                      tags: editTags.split(",").map((t) => t.trim()).filter(Boolean),
-                      evidence: editEvidence.trim() || null,
-                    }).catch(() => {});
+                    setError(null);
+                    setBusy(true);
+                    try {
+                      await updateDraft(active.id, {
+                        title: editTitle.trim(),
+                        body: editBody.trim(),
+                        tags: editTags.split(",").map((t) => t.trim()).filter(Boolean),
+                        evidence: editEvidence.trim() || null,
+                      });
+                    } catch (err) {
+                      setError(
+                        err instanceof Error
+                          ? `Could not save edits before publishing: ${err.message}`
+                          : "Could not save edits before publishing.",
+                      );
+                      setBusy(false);
+                      return;
+                    }
                     await handlePublish(active.id);
                   }}
                 >

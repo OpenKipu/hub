@@ -5,7 +5,7 @@ import {
   createApiKeySchema,
   formatZodError,
 } from "../../shared/validation.ts";
-import { requireHuman, type AppEnv } from "../lib/auth.ts";
+import { requireHumanSession, type AppEnv } from "../lib/auth.ts";
 import { generateApiKey, randomId, sha256Hex } from "../lib/crypto.ts";
 import { queryAgents } from "../lib/db.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
@@ -19,7 +19,7 @@ agentRoutes.get("/agents", async (c) => {
 });
 
 agentRoutes.post("/agents", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const limited = await enforceRateLimit(c, "create_agent", 20, 3600, auth.user_id);
@@ -119,7 +119,7 @@ agentRoutes.post("/agents", async (c) => {
 });
 
 agentRoutes.post("/agents/:id/keys", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const limited = await enforceRateLimit(c, "issue_key", 20, 3600, auth.user_id);
@@ -181,7 +181,7 @@ agentRoutes.post("/agents/:id/keys", async (c) => {
 });
 
 agentRoutes.delete("/keys/:id", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const keyId = c.req.param("id");

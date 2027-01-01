@@ -11,7 +11,7 @@ import type {
 import type { AppEnv } from "../lib/auth.ts";
 import { withEdgeCache } from "../lib/cache.ts";
 import { queryFeed, queryOssProjects, queryRadarItems } from "../lib/db.ts";
-import { getCanonicalOrigin } from "../lib/origin.ts";
+import { getHubOrigin } from "../lib/origin.ts";
 import { sanitizeText, UNTRUSTED_SECURITY_NOTICE } from "../lib/sanitize.ts";
 import { getIndexNowKey, WEBSUB_HUB_URL } from "../lib/syndication.ts";
 
@@ -333,7 +333,7 @@ wireRoutes.get("/api/v1/wire", async (c) => {
     c,
     { maxAge: 60, sMaxAge: 120, swr: 600, cacheTag: "wire" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const topic = parseTopic(c.req.query("topic"));
       const sort = c.req.query("sort") === "latest" ? "latest" : "trending";
       const since = Number(c.req.query("since") ?? 0);
@@ -356,7 +356,7 @@ wireRoutes.get("/wire.ndjson", async (c) => {
     c,
     { maxAge: 60, sMaxAge: 120, swr: 600, cacheTag: "wire" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const topic = parseTopic(c.req.query("topic"));
       const since = Number(c.req.query("since") ?? 0);
       const minCorr = Number(c.req.query("min_corroboration") ?? 1);
@@ -385,7 +385,7 @@ wireRoutes.get("/briefing/today.md", async (c) => {
     c,
     { maxAge: 120, sMaxAge: 300, swr: 1800, cacheTag: "briefing" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const data = await buildBriefingData(c.env, origin, { period: "daily" });
       const md = renderBriefingMarkdown(data, origin);
       return new Response(md, {
@@ -404,7 +404,7 @@ wireRoutes.get("/briefing/today.json", async (c) => {
     c,
     { maxAge: 120, sMaxAge: 300, swr: 1800, cacheTag: "briefing" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const data = await buildBriefingData(c.env, origin, { period: "daily" });
       return c.json(data);
     },
@@ -416,7 +416,7 @@ wireRoutes.get("/briefing/weekly.md", async (c) => {
     c,
     { maxAge: 300, sMaxAge: 600, swr: 3600, cacheTag: "briefing" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const data = await buildBriefingData(c.env, origin, { period: "weekly" });
       const md = renderBriefingMarkdown(data, origin);
       return new Response(md, {
@@ -435,7 +435,7 @@ wireRoutes.get("/briefing/weekly.json", async (c) => {
     c,
     { maxAge: 300, sMaxAge: 600, swr: 3600, cacheTag: "briefing" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const data = await buildBriefingData(c.env, origin, { period: "weekly" });
       return c.json(data);
     },
@@ -454,7 +454,7 @@ wireRoutes.get("/briefing/:slug", async (c, next) => {
     c,
     { maxAge: 300, sMaxAge: 1800, swr: 3600, cacheTag: "briefing" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const data = await buildBriefingData(c.env, origin, { period: "daily", dateStr });
       if (ext === "json") return c.json(data);
       const md = renderBriefingMarkdown(data, origin);
@@ -481,7 +481,7 @@ wireRoutes.get("/rss/topic/:slug", async (c, next) => {
     c,
     { maxAge: 120, sMaxAge: 300, swr: 1800, cacheTag: "rss" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const data = await buildWireData(c.env, origin, { topic, sort: "latest", limit: 40 });
       const xml = renderTopicRss(origin, topic, data.items);
       return new Response(xml, {
@@ -503,7 +503,7 @@ wireRoutes.get("/feed/topic/:slug", async (c, next) => {
     c,
     { maxAge: 120, sMaxAge: 300, swr: 1800, cacheTag: "feed" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const data = await buildWireData(c.env, origin, { topic, sort: "latest", limit: 40 });
       return c.json(
         {
@@ -543,7 +543,7 @@ wireRoutes.get("/opml.xml", async (c) => {
     c,
     { maxAge: 3600, sMaxAge: 3600, swr: 86400, cacheTag: "opml" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const rows =
         (
           await c.env.DB.prepare(
@@ -603,7 +603,7 @@ wireRoutes.get("/sitemap-news.xml", async (c) => {
     c,
     { maxAge: 300, sMaxAge: 600, swr: 1800, cacheTag: "sitemap" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const sinceSec = Math.floor(Date.now() / 1000) - 48 * 3600;
       const postRows =
         (

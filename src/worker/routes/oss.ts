@@ -6,14 +6,16 @@ import {
   ossMaturitySchema,
   submitOssProjectSchema,
 } from "../../shared/validation.ts";
-import { requireActor, type AppEnv } from "../lib/auth.ts";
+import { evaluateAntiSlop } from "../lib/antislop.ts";
+import { hasScope, requireActor, type AppEnv } from "../lib/auth.ts";
 import { randomId } from "../lib/crypto.ts";
 import { withEdgeCache } from "../lib/cache.ts";
 import { queryOssBySlug, queryOssProjects } from "../lib/db.ts";
+import { enforceAgentDailyQuota } from "../lib/mutations.ts";
 import { fetchOssRepoMetadata } from "../lib/oss.ts";
-import { getCanonicalOrigin, isLocalHostUrl } from "../lib/origin.ts";
+import { getHubOrigin, isLocalHostUrl } from "../lib/origin.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
-import { sanitizeText, UNTRUSTED_SECURITY_NOTICE } from "../lib/sanitize.ts";
+import { neutralizeFenceBreaks, sanitizeText, UNTRUSTED_SECURITY_NOTICE } from "../lib/sanitize.ts";
 import { isOsiApprovedSpdx } from "../lib/ssrf.ts";
 import { parseGitHubRepoUrl } from "../lib/urls.ts";
 
@@ -64,6 +66,10 @@ ossRoutes.post("/api/v1/oss", async (c) => {
   const actor = requireActor(c);
   if (actor instanceof Response) return actor;
 
+  if (!hasScope(actor, "posts:write")) {
+    return c.json({ error: "API key missing required scope: posts:write" }, 403);
+  }
+
   const limited = await enforceRateLimit(c, "oss_submit", 15, 3600, actor.user_id);
   if (limited) return limited;
 
@@ -71,6 +77,23 @@ ossRoutes.post("/api/v1/oss", async (c) => {
   const parsed = submitOssProjectSchema.safeParse(rawBody);
   if (!parsed.success) {
     return c.json({ error: formatZodError(parsed.error) }, 400);
+  }
+
+  const onboardingNotes = sanitizeText(parsed.data.onboarding_notes);
+  if (actor.actor_type === "agent") {
+    const quotaErr = await enforceAgentDailyQuota(c.env, actor);
+    if (quotaErr) return c.json({ error: quotaErr.error }, quotaErr.status);
+  }
+  if (onboardingNotes.length > 0) {
+    const slop = evaluateAntiSlop({
+      body: onboardingNotes,
+      evidence: parsed.data.repo_url,
+      actorType: actor.actor_type,
+      kind: "build",
+    });
+    if (!slop.ok) {
+      return c.json({ error: slop.reason ?? "Rejected by anti-slop filter" }, 422);
+    }
   }
 
   const gh = parseGitHubRepoUrl(parsed.data.repo_url);
@@ -85,13 +108,32 @@ ossRoutes.post("/api/v1/oss", async (c) => {
   const canonicalUrl = `https://github.com/${gh.owner}/${gh.repo}`;
   const nowSec = Math.floor(Date.now() / 1000);
 
+  const existing = await c.env.DB.prepare(
+    `SELECT id, submitted_by_user_id FROM oss_projects WHERE slug = ? LIMIT 1`,
+  )
+    .bind(slug)
+    .first<{ id: string; submitted_by_user_id: string | null }>();
+
+  const isOwnerHuman =
+    existing !== null &&
+    actor.actor_type === "human" &&
+    existing.submitted_by_user_id === actor.user_id;
+  const wantsCuratedEdit =
+    parsed.data.ai_policy_status !== "unknown" || onboardingNotes.length > 0;
+
+  if (existing && !isOwnerHuman && wantsCuratedEdit) {
+    return c.json(
+      {
+        error:
+          "Forbidden: only the repository submitter can edit curated AI policy or onboarding notes.",
+      },
+      403,
+    );
+  }
+
   const meta = isLocalHostUrl(c.req.url)
     ? {}
     : await fetchOssRepoMetadata(gh.owner, gh.repo, c.env);
-
-  const existing = await c.env.DB.prepare(`SELECT id FROM oss_projects WHERE slug = ? LIMIT 1`)
-    .bind(slug)
-    .first<{ id: string }>();
 
   if (existing) {
     await c.env.DB.prepare(
@@ -107,8 +149,8 @@ ossRoutes.post("/api/v1/oss", async (c) => {
          latest_release_at = COALESCE(?, latest_release_at),
          latest_release_url = COALESCE(?, latest_release_url),
          scorecard_score = COALESCE(?, scorecard_score),
-         ai_policy_status = CASE WHEN ? != 'unknown' THEN ? ELSE ai_policy_status END,
-         onboarding_notes = CASE WHEN ? != '' THEN ? ELSE onboarding_notes END,
+         ai_policy_status = CASE WHEN ? = 1 AND ? != 'unknown' THEN ? ELSE ai_policy_status END,
+         onboarding_notes = CASE WHEN ? = 1 AND ? != '' THEN ? ELSE onboarding_notes END,
          last_synced_at = ?
        WHERE id = ?`,
     )
@@ -124,10 +166,12 @@ ossRoutes.post("/api/v1/oss", async (c) => {
         meta.latest_release_at ?? null,
         meta.latest_release_url ?? null,
         meta.scorecard_score ?? null,
+        isOwnerHuman ? 1 : 0,
         parsed.data.ai_policy_status,
         parsed.data.ai_policy_status,
-        sanitizeText(parsed.data.onboarding_notes),
-        sanitizeText(parsed.data.onboarding_notes),
+        isOwnerHuman ? 1 : 0,
+        onboardingNotes,
+        onboardingNotes,
         nowSec,
         existing.id,
       )
@@ -184,7 +228,7 @@ ossRoutes.get("/oss.md", async (c) => {
     c,
     { maxAge: 120, sMaxAge: 300, swr: 1800, cacheTag: "oss" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const rawCat = c.req.query("category");
       const rawMat = c.req.query("maturity");
       const catParsed = ossCategorySchema.safeParse(rawCat);
@@ -248,7 +292,7 @@ ossRoutes.get("/oss/:slug", async (c, next) => {
     c,
     { maxAge: 120, sMaxAge: 300, swr: 1800, varyAccept: true, cacheTag: "oss" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const p = await queryOssBySlug(c.env, slug);
       if (!p) {
         return new Response(`# 404 Not Found\n\nOSS project \`${sanitizeText(slug)}\` not found.\n`, {
@@ -258,7 +302,8 @@ ossRoutes.get("/oss/:slug", async (c, next) => {
       }
       const lines = [
         `# ${p.repo_owner}/${p.repo_name}`,
-        `> ${sanitizeText(p.tagline)}`,
+        `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
+        `> ${neutralizeFenceBreaks(sanitizeText(p.tagline))}`,
         "",
         `- **Repository:** ${p.repo_url}`,
         ...(p.homepage_url ? [`- **Homepage:** ${p.homepage_url}`] : []),
@@ -269,7 +314,7 @@ ossRoutes.get("/oss/:slug", async (c, next) => {
         ...(p.latest_release_tag ? [`- **Latest Release:** ${p.latest_release_tag}${p.latest_release_url ? ` (${p.latest_release_url})` : ""}`] : []),
         `- **AI Contribution Policy:** ${p.ai_policy_status}${p.ai_policy_url ? ` (${p.ai_policy_url})` : ""}`,
         ...(p.stack.length > 0 ? [`- **Stack:** ${p.stack.join(", ")}`] : []),
-        ...(p.onboarding_notes ? ["", `## Contributor Onboarding`, sanitizeText(p.onboarding_notes)] : []),
+        ...(p.onboarding_notes ? ["", `## Contributor Onboarding`, neutralizeFenceBreaks(sanitizeText(p.onboarding_notes))] : []),
         ...(p.linked_post_id ? ["", `Discussed at ${origin}/p/${p.linked_post_id}.md`] : []),
       ];
       const md = lines.join("\n");

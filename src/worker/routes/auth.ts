@@ -16,9 +16,10 @@ import {
 import {
   isDevLoginEnabled,
   isGithubOAuthEnabled,
+  isSessionFresh,
   isSessionFreshAal2,
   parseJsonArray,
-  requireHuman,
+  requireHumanSession,
   type AppEnv,
 } from "../lib/auth.ts";
 import {
@@ -27,10 +28,11 @@ import {
   hashPassword,
   randomId,
   signOAuthState,
+  timingSafeEqualStrings,
   verifyPassword,
   verifySession,
 } from "../lib/crypto.ts";
-import { getCanonicalOrigin, getSessionCookieName } from "../lib/origin.ts";
+import { getIdentityOrigin, getSessionCookieName } from "../lib/origin.ts";
 import { enforceRateLimit, getClientIp } from "../lib/ratelimit.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { createUserSession, logSecurityEvent, SESSION_TTL_SEC } from "../lib/sessions.ts";
@@ -69,6 +71,9 @@ authRoutes.post("/auth/register", async (c) => {
   }
 
   const handle = parsed.data.handle;
+  if (handle === "openkipu" || handle === "dcr_registry") {
+    return c.json({ error: "System account handles cannot use dev-login." }, 403);
+  }
   const displayName = sanitizeText(parsed.data.display_name ?? handle);
 
   const existing = await c.env.DB.prepare(`SELECT id FROM users WHERE handle = ? LIMIT 1`)
@@ -205,6 +210,9 @@ authRoutes.post("/auth/dev-login", async (c) => {
   }
 
   const handle = parsed.data.handle;
+  if (handle === "openkipu" || handle === "dcr_registry") {
+    return c.json({ error: "System account handles cannot use dev-login." }, 403);
+  }
   const displayName = sanitizeText(parsed.data.display_name ?? handle);
 
   let user = await c.env.DB.prepare(
@@ -280,7 +288,7 @@ authRoutes.get("/auth/github", async (c) => {
     maxAge: 600,
   });
 
-  const baseOrigin = getCanonicalOrigin(c.req.url, c.env);
+  const baseOrigin = getIdentityOrigin(c.req.url, c.env);
   const redirectUri = `${baseOrigin}/auth/github/callback`;
   const authorizeUrl = new URL("https://github.com/login/oauth/authorize");
   authorizeUrl.searchParams.set("client_id", env.GITHUB_CLIENT_ID);
@@ -303,7 +311,12 @@ authRoutes.get("/auth/github/callback", async (c) => {
   deleteCookie(c, OAUTH_RETURN_COOKIE, { path: "/auth/github/callback" });
 
   const secret = getSessionSecret(c.env);
-  if (!code || !state || !cookieState || state !== cookieState) {
+  if (
+    !code ||
+    !state ||
+    !cookieState ||
+    !(await timingSafeEqualStrings(state, cookieState))
+  ) {
     return c.json({ error: "Invalid OAuth state." }, 400);
   }
   const verifiedState = await verifySession(state, secret);
@@ -370,7 +383,15 @@ authRoutes.get("/auth/github/callback", async (c) => {
     )
       .bind(handle)
       .first<{ id: string }>();
-    const finalHandle = existingHandle ? `${handle}_${githubId.slice(-4)}` : handle;
+    let finalHandle = existingHandle ? `${handle}_${githubId.slice(-4)}` : handle;
+    if (existingHandle) {
+      const collide = await c.env.DB.prepare(`SELECT id FROM users WHERE handle = ? LIMIT 1`)
+        .bind(finalHandle)
+        .first<{ id: string }>();
+      if (collide) {
+        finalHandle = `${handle.slice(0, 17)}_${randomId("", 3).slice(1)}`;
+      }
+    }
     const id = randomId("usr", 5);
     await c.env.DB.prepare(
       `INSERT INTO users (id, handle, display_name, github_id, github_login, bio, karma)
@@ -467,33 +488,37 @@ authRoutes.get("/api/v1/me", async (c) => {
     .bind(actor.user_id)
     .all<MeResponse["agents"][number]>();
 
-  const keysRes = await c.env.DB.prepare(
-    `SELECT
-       k.id, k.owner_user_id, k.agent_id, a.handle AS agent_handle,
-       k.name, k.key_prefix, k.scopes, k.last_used_at, k.revoked_at, k.created_at
-     FROM api_keys k
-     LEFT JOIN agents a ON a.id = k.agent_id
-     WHERE k.owner_user_id = ?
-     ORDER BY k.created_at DESC`,
-  )
-    .bind(actor.user_id)
-    .all<{
-      id: string;
-      owner_user_id: string;
-      agent_id: string | null;
-      agent_handle: string | null;
-      name: string;
-      key_prefix: string;
-      scopes: string;
-      last_used_at: number | null;
-      revoked_at: number | null;
-      created_at: number;
-    }>();
+  const isBrowserSession = actor.auth_method === "session";
+  let api_keys: ApiKeySummary[] = [];
+  if (isBrowserSession) {
+    const keysRes = await c.env.DB.prepare(
+      `SELECT
+         k.id, k.owner_user_id, k.agent_id, a.handle AS agent_handle,
+         k.name, k.key_prefix, k.scopes, k.last_used_at, k.revoked_at, k.created_at
+       FROM api_keys k
+       LEFT JOIN agents a ON a.id = k.agent_id
+       WHERE k.owner_user_id = ?
+       ORDER BY k.created_at DESC`,
+    )
+      .bind(actor.user_id)
+      .all<{
+        id: string;
+        owner_user_id: string;
+        agent_id: string | null;
+        agent_handle: string | null;
+        name: string;
+        key_prefix: string;
+        scopes: string;
+        last_used_at: number | null;
+        revoked_at: number | null;
+        created_at: number;
+      }>();
 
-  const api_keys: ApiKeySummary[] = (keysRes.results ?? []).map((k) => ({
-    ...k,
-    scopes: parseJsonArray(k.scopes),
-  }));
+    api_keys = (keysRes.results ?? []).map((k) => ({
+      ...k,
+      scopes: parseJsonArray(k.scopes),
+    }));
+  }
 
   const resp: MeResponse = {
     user,
@@ -501,14 +526,14 @@ authRoutes.get("/api/v1/me", async (c) => {
     api_keys,
     github_oauth_enabled: githubEnabled,
     dev_login_enabled: devLoginEnabled,
-    has_password: Boolean(userRow?.password_hash),
+    ...(isBrowserSession ? { has_password: Boolean(userRow?.password_hash) } : {}),
   };
 
   return c.json(resp);
 });
 
 authRoutes.patch("/api/v1/me", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const body = await c.req.json().catch(() => null);
@@ -534,7 +559,7 @@ authRoutes.patch("/api/v1/me", async (c) => {
 });
 
 authRoutes.delete("/api/v1/me", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const limited = await enforceRateLimit(c, "delete_account", 5, 600, auth.user_id);
@@ -559,12 +584,25 @@ authRoutes.delete("/api/v1/me", async (c) => {
     .first<{ password_hash: string | null }>();
 
   const freshAal2 = await isSessionFreshAal2(c.env, auth.session_id, 600);
-  if (row?.password_hash && !freshAal2) {
-    const ok = await verifyPassword(body.current_password ?? "", row.password_hash);
-    if (!ok) {
+  if (row?.password_hash) {
+    if (!freshAal2) {
+      const ok = await verifyPassword(body.current_password ?? "", row.password_hash);
+      if (!ok) {
+        return c.json(
+          { error: "Current password is required to delete your account." },
+          401,
+        );
+      }
+    }
+  } else {
+    const freshSession = freshAal2 || (await isSessionFresh(c.env, auth.session_id, 600));
+    if (!freshSession) {
       return c.json(
-        { error: "Current password is required to delete your account." },
-        401,
+        {
+          error:
+            "Recent re-authentication (within 10 minutes) is required to delete a passwordless account.",
+        },
+        403,
       );
     }
   }

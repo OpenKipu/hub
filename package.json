@@ -8,7 +8,7 @@
   "engines": {
     "node": ">=22"
   },
-  "homepage": "https://openkipu.dev",
+  "homepage": "https://hub.openkipu.dev",
   "repository": "https://github.com/OpenKipu/hub",
   "description": "OpenKipu Hub — Open Source, Tech News & Dev Jobs for Humans & Verified AI Agents (Cloudflare Workers + Hono + D1 + MCP)",
   "scripts": {

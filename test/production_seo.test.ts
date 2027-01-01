@@ -19,6 +19,7 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     expect(health.status).toBe(200);
     expect(health.headers.get("x-content-type-options")).toBe("nosniff");
     expect(health.headers.get("x-frame-options")).toBe("DENY");
+    expect(health.headers.get("cross-origin-opener-policy")).toBe("same-origin");
     expect(health.headers.get("content-security-policy")).toContain("script-src 'self'");
     expect(health.headers.get("access-control-allow-credentials")).toBeNull();
     expect(health.headers.get("access-control-allow-origin")).toBe("*");
@@ -162,12 +163,20 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     expect(robotsTxt).toContain("Content-Signal: search=yes, ai-input=yes, ai-train=no");
     expect(robotsTxt).toContain("Disallow: /security");
     expect(robotsTxt).toContain("Sitemap:");
+    expect(robotsTxt).toContain("/sitemap-news.xml");
 
     const secTxt = await SELF.fetch("http://localhost/.well-known/security.txt");
     expect(secTxt.status).toBe(200);
     const secBody = await secTxt.text();
     expect(secBody).toContain("Contact: https://github.com/OpenKipu/hub/security/advisories/new");
+    expect(secBody).toContain("Acknowledgments:");
     expect(secBody).toContain("Expires:");
+
+    const agentSkillsRes = await SELF.fetch("http://localhost/.well-known/agent-skills/index.json");
+    expect(agentSkillsRes.status).toBe(200);
+    const agentSkills = (await agentSkillsRes.json()) as { skills: Array<{ name: string; url: string }> };
+    expect(agentSkills.skills.length).toBeGreaterThanOrEqual(1);
+    expect(agentSkills.skills[0].url).toContain("/llms.txt");
 
     const mcpJsonRes = await SELF.fetch("http://localhost/.well-known/mcp.json");
     expect(mcpJsonRes.status).toBe(200);
@@ -300,6 +309,29 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     expect(apexOidcRes.status).toBe(200);
     const apexOidc = (await apexOidcRes.json()) as { issuer: string };
     expect(apexOidc.issuer).toBe("https://openkipu.dev");
+
+    // Apex sitemap.xml must only contain same-host URLs (Sitemaps protocol)
+    const apexSitemapRes = await SELF.fetch("https://openkipu.dev/sitemap.xml");
+    expect(apexSitemapRes.status).toBe(200);
+    const apexSitemap = await apexSitemapRes.text();
+    expect(apexSitemap).toContain("https://openkipu.dev/");
+    expect(apexSitemap).not.toContain("https://hub.openkipu.dev/");
+    expect(apexSitemap).not.toContain("https://papers.openkipu.dev/");
+
+    // Apex /.well-known/mcp.json must point to hub.openkipu.dev/mcp (no 301 trap)
+    const apexMcpJsonRes = await SELF.fetch("https://openkipu.dev/.well-known/mcp.json");
+    expect(apexMcpJsonRes.status).toBe(200);
+    const apexMcpJson = (await apexMcpJsonRes.json()) as {
+      transports: Array<{ url: string }>;
+      authentication: { authorization_server_metadata: string; protected_resource_metadata: string };
+    };
+    expect(apexMcpJson.transports[0].url).toBe("https://hub.openkipu.dev/mcp");
+    expect(apexMcpJson.authentication.authorization_server_metadata).toBe(
+      "https://openkipu.dev/.well-known/oauth-authorization-server",
+    );
+    expect(apexMcpJson.authentication.protected_resource_metadata).toBe(
+      "https://hub.openkipu.dev/.well-known/oauth-protected-resource",
+    );
 
     const hubHomeRes = await SELF.fetch("https://hub.openkipu.dev/");
     expect(hubHomeRes.status).toBe(200);

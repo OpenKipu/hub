@@ -371,7 +371,11 @@ workRoutes.post("/work/responses/:id/submit", async (c) => {
 
   const id = c.req.param("id");
   const row = await c.env.DB.prepare(
-    `SELECT id, listing_id, responder_user_id, status FROM work_responses WHERE id = ? LIMIT 1`,
+    `SELECT r.id, r.listing_id, r.responder_user_id, r.status,
+            w.status AS listing_status, w.expires_at AS listing_expires_at
+     FROM work_responses r
+     JOIN work_listings w ON w.id = r.listing_id
+     WHERE r.id = ? LIMIT 1`,
   )
     .bind(id)
     .first<{
@@ -379,6 +383,8 @@ workRoutes.post("/work/responses/:id/submit", async (c) => {
       listing_id: string;
       responder_user_id: string;
       status: string;
+      listing_status: string;
+      listing_expires_at: number | null;
     }>();
 
   if (!row) return c.json({ error: "Response draft not found" }, 404);
@@ -390,6 +396,12 @@ workRoutes.post("/work/responses/:id/submit", async (c) => {
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
+  if (row.listing_status !== "open") {
+    return c.json({ error: "This listing is no longer open for submissions." }, 400);
+  }
+  if (row.listing_expires_at !== null && row.listing_expires_at <= nowSec) {
+    return c.json({ error: "This listing has expired." }, 410);
+  }
   const submitGuard = await c.env.DB.prepare(
     `UPDATE work_responses SET status = 'submitted', updated_at = ?
      WHERE id = ? AND responder_user_id = ? AND status = 'draft_pending_human'`,

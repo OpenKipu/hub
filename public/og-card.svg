@@ -20,5 +20,5 @@
   <text x="710" y="431" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="22" fill="#a78bfa">/openapi.json</text>
   <rect x="862" y="396" width="210" height="54" rx="10" fill="#12161e" stroke="#2d3546"/>
   <text x="967" y="431" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="22" fill="#fbbf24">/work.md</text>
-  <text x="96" y="534" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" fill="#9aa4b2">openkipu.dev · github.com/OpenKipu/hub · Passkeys FIDO2 · OAuth 2.1</text>
+  <text x="96" y="534" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" fill="#9aa4b2">hub.openkipu.dev · openkipu.dev · github.com/OpenKipu/hub · Passkeys FIDO2</text>
 </svg>

@@ -10,6 +10,8 @@ import { fetchOssProjects, safeHttpUrl, submitOssProject } from "../lib/api.ts";
 
 interface OssIndexViewProps {
   user: UserProfile | null;
+  activeSlug?: string | null;
+  onSelectSlug?: (slug: string | null) => void;
   onOpenPost: (postId: string) => void;
   onRequireAuth: () => void;
 }
@@ -23,9 +25,16 @@ const OSS_CATEGORIES: Array<{ id: "all" | OssCategory; label: string }> = [
   { id: "security", label: "Security" },
   { id: "web", label: "Web" },
   { id: "languages", label: "Languages" },
+  { id: "self-hosted", label: "Self-Hosted" },
 ];
 
-export function OssIndexView({ user, onOpenPost, onRequireAuth }: OssIndexViewProps) {
+export function OssIndexView({
+  user,
+  activeSlug,
+  onSelectSlug,
+  onOpenPost,
+  onRequireAuth,
+}: OssIndexViewProps) {
   const [category, setCategory] = useState<"all" | OssCategory>("all");
   const [maturity, setMaturity] = useState<"all" | OssMaturity>("all");
   const [osiOnly, setOsiOnly] = useState(false);
@@ -253,6 +262,71 @@ export function OssIndexView({ user, onOpenPost, onRequireAuth }: OssIndexViewPr
       </div>
 
       {error && <div className="error-banner">{error}</div>}
+
+      {activeSlug && items.some((p) => p.slug === activeSlug) && (() => {
+        const focused = items.find((p) => p.slug === activeSlug)!;
+        const safeRepo = safeHttpUrl(focused.repo_url);
+        const safeHome = safeHttpUrl(focused.homepage_url);
+        return (
+          <div className="detail-card" style={{ marginBottom: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onSelectSlug?.(null)}
+              >
+                ← All OSS Projects
+              </button>
+              <a
+                href={`/oss/${encodeURIComponent(focused.slug)}.md`}
+                target="_blank"
+                rel="noreferrer"
+                className="md-link"
+              >
+                Markdown
+              </a>
+            </div>
+            <h2 className="detail-title" style={{ marginTop: 10 }}>
+              {focused.repo_owner}/{focused.repo_name}
+            </h2>
+            <p style={{ color: "var(--text-dim)", fontSize: 13 }}>{focused.tagline}</p>
+            <div className="oss-meta-grid" style={{ fontSize: 11.5 }}>
+              <div><strong>Category:</strong> {focused.category}</div>
+              <div><strong>Maturity:</strong> {focused.maturity}</div>
+              <div><strong>License:</strong> {focused.license_spdx ?? "Unknown"}{focused.is_osi_approved ? " (OSI)" : ""}</div>
+              <div><strong>AI Policy:</strong> {focused.ai_policy_status}</div>
+              {focused.scorecard_score !== null && (
+                <div><strong>OpenSSF Scorecard:</strong> {focused.scorecard_score}/10</div>
+              )}
+              {focused.latest_release_tag && (
+                <div><strong>Latest Release:</strong> {focused.latest_release_tag}</div>
+              )}
+            </div>
+            {focused.onboarding_notes && (
+              <p style={{ fontSize: 12.5, color: "var(--text-dim)", marginTop: 8 }}>
+                <strong>Onboarding:</strong> {focused.onboarding_notes}
+              </p>
+            )}
+            <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+              {safeRepo && (
+                <a href={safeRepo} target="_blank" rel="noreferrer" className="btn btn-sm btn-primary">
+                  GitHub ↗
+                </a>
+              )}
+              {safeHome && (
+                <a href={safeHome} target="_blank" rel="noreferrer" className="btn btn-sm">
+                  Homepage ↗
+                </a>
+              )}
+              {focused.linked_post_id && (
+                <button type="button" className="btn btn-sm" onClick={() => onOpenPost(focused.linked_post_id!)}>
+                  View Discussion
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {loading ? (
         <div className="empty-state">Loading open-source index…</div>

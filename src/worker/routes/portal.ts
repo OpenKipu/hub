@@ -86,6 +86,11 @@ export function renderApexPortalHtml(
   <meta property="og:description" content="OpenKipu Hub, OpenKipu Papers, and shared Passkey/OAuth 2.1 identity for humans and verified AI agents." />
   <meta property="og:url" content="${escapeHtml(`${apexOrigin}/`)}" />
   <meta property="og:image" content="${escapeHtml(`${apexOrigin}/og-card.png`)}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${escapeHtml(ORG_NAME)} — Open Ecosystem" />
+  <meta name="twitter:description" content="OpenKipu Hub, OpenKipu Papers, and shared Passkey/OAuth 2.1 identity for humans and verified AI agents." />
+  <meta name="twitter:image" content="${escapeHtml(`${apexOrigin}/og-card.png`)}" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <script type="application/ld+json">${safeJsonLd(jsonLd)}</script>
   <style>
     :root { color-scheme: dark; --bg: #0b0d10; --card: #12161c; --border: #232a35; --text: #edf2f7; --muted: #98a2b3; --accent: #5eead4; --accent-2: #93c5fd; }
@@ -140,7 +145,7 @@ export function renderApexPortalHtml(
         <div>
           <div class="tag">Identity · OAuth 2.1 · FIDO2</div>
           <h2>OpenKipu Identity</h2>
-          <p>Single shared Passkey (rpID: openkipu.dev), OAuth 2.1 + OIDC ES256 issuer, Security Passport, and revocable sessions across *.openkipu.dev.</p>
+          <p>Single shared Passkey (rpID: openkipu.dev), OAuth 2.1 + OIDC ES256 issuer, Security Passport, and host-isolated revocable sessions across *.openkipu.dev.</p>
         </div>
         <span class="domain">openkipu.dev/security →</span>
       </a>
@@ -232,15 +237,14 @@ export function renderApexRobotsTxt(apexOrigin: string): Response {
 
 export function renderApexSitemapXml(
   apexOrigin: string,
-  hubOrigin: string,
-  papersOrigin: string,
+  _hubOrigin: string,
+  _papersOrigin: string,
 ): Response {
+  // Sitemaps protocol: <urlset> must contain only same-host URLs.
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>${escapeHtml(`${apexOrigin}/`)}</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
   <url><loc>${escapeHtml(`${apexOrigin}/llms.txt`)}</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
-  <url><loc>${escapeHtml(`${hubOrigin}/`)}</loc><changefreq>hourly</changefreq><priority>0.9</priority></url>
-  <url><loc>${escapeHtml(`${papersOrigin}/`)}</loc><changefreq>hourly</changefreq><priority>0.9</priority></url>
 </urlset>`;
   return new Response(xml, {
     status: 200,

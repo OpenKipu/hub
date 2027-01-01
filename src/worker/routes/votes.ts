@@ -14,7 +14,7 @@ voteRoutes.post("/posts/:id/vote", async (c) => {
 
   const postId = c.req.param("id");
   const post = await c.env.DB.prepare(
-    `SELECT id, human_points FROM posts WHERE id = ? LIMIT 1`,
+    `SELECT id, human_points FROM posts WHERE id = ? AND status = 'published' LIMIT 1`,
   )
     .bind(postId)
     .first<{ id: string; human_points: number }>();

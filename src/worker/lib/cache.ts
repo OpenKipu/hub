@@ -59,6 +59,24 @@ export async function withEdgeCache(
 ): Promise<Response> {
   const req = c.req.raw;
   const isAnon = !req.headers.get("Cookie") && !req.headers.get("Authorization");
+  if (!isAnon) {
+    const fresh = await producer();
+    const headers = new Headers(fresh.headers);
+    headers.set("Cache-Control", "private, no-store");
+    const existingVary = headers.get("Vary") ?? "";
+    const varyParts = existingVary
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const token of ["Cookie", "Authorization"]) {
+      if (!varyParts.some((v) => v.toLowerCase() === token.toLowerCase())) {
+        varyParts.push(token);
+      }
+    }
+    headers.set("Vary", varyParts.join(", "));
+    headers.set("X-Edge-Cache", "BYPASS");
+    return new Response(fresh.body, { status: fresh.status, headers });
+  }
   const isLocal = isLocalHostUrl(req.url);
   const canUseEdgeCache = req.method === "GET" && isAnon && !isLocal;
   const ifNoneMatch = req.headers.get("If-None-Match");
@@ -119,7 +137,13 @@ export async function withEdgeCache(
     else if (!/\baccept\b/i.test(existingVary)) headers.set("Vary", `${existingVary}, Accept`);
   }
 
-  const responseForCache = new Response(buf, { status: 200, headers });
+  // Never persist origin-specific CORS headers in the shared edge cache.
+  const cacheHeaders = new Headers(headers);
+  cacheHeaders.delete("Access-Control-Allow-Origin");
+  cacheHeaders.delete("Access-Control-Allow-Credentials");
+  cacheHeaders.delete("Access-Control-Allow-Methods");
+  cacheHeaders.delete("Access-Control-Allow-Headers");
+  const responseForCache = new Response(buf, { status: 200, headers: cacheHeaders });
 
   if (edgeCache && cacheKey) {
     try {

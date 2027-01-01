@@ -11,8 +11,10 @@ import {
   dcrRegisterSchema,
   formatZodError,
   oauthDecisionSchema,
+  oauthParSchema,
+  validateResourceIndicator,
 } from "../../shared/validation.ts";
-import { isDevLoginEnabled, parseJsonArray, requireHuman, type AppEnv } from "../lib/auth.ts";
+import { parseJsonArray, requireHumanSession, type AppEnv } from "../lib/auth.ts";
 import {
   bytesToHex,
   randomId,
@@ -21,7 +23,7 @@ import {
 } from "../lib/crypto.ts";
 import { listPublicJwks, signIdToken, verifyPkceS256 } from "../lib/oidc.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
-import { getHubOrigin, getIdentityOrigin } from "../lib/origin.ts";
+import { getHubOrigin, getIdentityOrigin, isLocalDevEnv } from "../lib/origin.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
 
@@ -81,9 +83,33 @@ function mapClientSummary(row: OAuthClientRow): OAuthClientSummary {
 function isAllowedRedirectUri(
   client: OAuthClientRow,
   redirectUri: string,
+  reqUrl: string,
+  env: Env,
 ): boolean {
   const registered = parseJsonArray(client.redirect_uris);
-  return registered.includes(redirectUri);
+  if (!registered.includes(redirectUri)) return false;
+  if (!isLocalDevEnv(reqUrl, env) && client.owner_user_id === "usr_openkipu") {
+    try {
+      const u = new URL(redirectUri);
+      if (
+        u.protocol === "http:" &&
+        (u.hostname === "localhost" || u.hostname === "127.0.0.1")
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getClientTrust(
+  client: OAuthClientRow,
+): "first_party" | "community" | "unverified_dcr" {
+  if (client.owner_user_id === "usr_openkipu") return "first_party";
+  if (client.owner_user_id === DCR_OWNER_USER_ID) return "unverified_dcr";
+  return "community";
 }
 
 function resolveScopes(client: OAuthClientRow, rawScope: string | undefined): string[] {
@@ -185,12 +211,12 @@ async function loadUserClaims(
   if (scopeSet.has("reputation")) {
     const [ossRow, accRow] = await Promise.all([
       env.DB.prepare(
-        `SELECT COUNT(*) AS cnt FROM posts WHERE author_user_id = ? AND kind = 'build'`,
+        `SELECT COUNT(*) AS cnt FROM posts WHERE author_user_id = ? AND kind = 'build' AND status = 'published'`,
       )
         .bind(user.id)
         .first<{ cnt: number }>(),
       env.DB.prepare(
-        `SELECT COUNT(*) AS cnt FROM posts WHERE author_user_id = ? AND kind = 'proposal' AND proposal_status IN ('accepted', 'merged')`,
+        `SELECT COUNT(*) AS cnt FROM posts WHERE author_user_id = ? AND kind = 'proposal' AND status = 'published' AND proposal_status IN ('accepted', 'merged')`,
       )
         .bind(user.id)
         .first<{ cnt: number }>(),
@@ -318,6 +344,19 @@ oauthRoutes.post("/oauth/register", async (c) => {
   }
 
   const data = parsed.data;
+  if (data.client_uri) {
+    const clientOrigin = new URL(data.client_uri).origin;
+    const redirectOrigins = data.redirect_uris.map((u) => new URL(u).origin);
+    if (!redirectOrigins.includes(clientOrigin)) {
+      return c.json(
+        {
+          error: "invalid_client_metadata",
+          error_description: "client_uri origin must match at least one redirect_uri origin.",
+        },
+        400,
+      );
+    }
+  }
   const authMethod = data.token_endpoint_auth_method;
   const clientType: OAuthClientType = authMethod === "none" ? "public" : "confidential";
   const clientId = randomId("ok_app", 6);
@@ -378,8 +417,22 @@ oauthRoutes.post("/oauth/par", async (c) => {
   const limited = await enforceRateLimit(c, "oauth_par", 30, 600);
   if (limited) return limited;
 
-  const params = await parseTokenBody(c.req.raw);
+  const contentLength = Number(c.req.header("Content-Length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 8192) {
+    return c.json({ error: "invalid_request", error_description: "PAR payload too large (max 8 KB)." }, 413);
+  }
+  const rawClone = await c.req.raw.clone().text();
+  if (rawClone.length > 8192) {
+    return c.json({ error: "invalid_request", error_description: "PAR payload too large (max 8 KB)." }, 413);
+  }
+
+  const rawParams = await parseTokenBody(c.req.raw);
   const basic = parseBasicAuth(c.req.header("Authorization"));
+  const parsedPar = oauthParSchema.safeParse(rawParams);
+  if (!parsedPar.success) {
+    return c.json({ error: "invalid_request", error_description: formatZodError(parsedPar.error) }, 400);
+  }
+  const params = parsedPar.data;
   const clientId = params.client_id ?? basic?.id ?? "";
   const clientSecret = params.client_secret ?? basic?.secret ?? "";
 
@@ -389,15 +442,11 @@ oauthRoutes.post("/oauth/par", async (c) => {
   }
   const { client } = authRes;
 
-  const responseType = params.response_type ?? "code";
-  const redirectUri = params.redirect_uri ?? "";
+  const redirectUri = params.redirect_uri;
   const codeChallenge = params.code_challenge ?? null;
   const codeChallengeMethod = params.code_challenge_method ?? null;
 
-  if (responseType !== "code") {
-    return c.json({ error: "invalid_request", error_description: "Only response_type=code is supported." }, 400);
-  }
-  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri)) {
+  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri, c.req.url, c.env)) {
     return c.json({ error: "invalid_request", error_description: "Invalid or unregistered redirect_uri." }, 400);
   }
   if (client.client_type === "public" && (!codeChallenge || codeChallengeMethod !== "S256")) {
@@ -405,6 +454,13 @@ oauthRoutes.post("/oauth/par", async (c) => {
       { error: "invalid_request", error_description: "Public clients require PKCE S256." },
       400,
     );
+  }
+  const resCheck = validateResourceIndicator(
+    params.resource,
+    isLocalDevEnv(c.req.url, c.env),
+  );
+  if (!resCheck.ok) {
+    return c.json({ error: "invalid_target", error_description: resCheck.error }, 400);
   }
 
   const requestUri = `urn:ietf:params:oauth:request_uri:${generatePrefixedToken("par_", 16)}`;
@@ -418,7 +474,7 @@ oauthRoutes.post("/oauth/par", async (c) => {
     nonce: params.nonce ?? null,
     code_challenge: codeChallenge,
     code_challenge_method: codeChallenge ? "S256" : null,
-    resource: params.resource ?? null,
+    resource: resCheck.value,
   };
 
   await c.env.DB.prepare(
@@ -435,7 +491,7 @@ oauthRoutes.post("/oauth/par", async (c) => {
 
 // --- OAuth App Management (Human owner) ---
 oauthRoutes.get("/api/v1/oauth/clients", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const rows = await c.env.DB.prepare(
@@ -448,7 +504,7 @@ oauthRoutes.get("/api/v1/oauth/clients", async (c) => {
 });
 
 oauthRoutes.post("/api/v1/oauth/clients", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const limited = await enforceRateLimit(c, "oauth_create_client", 15, 3600, auth.user_id);
@@ -523,7 +579,7 @@ oauthRoutes.post("/api/v1/oauth/clients", async (c) => {
 });
 
 oauthRoutes.delete("/api/v1/oauth/clients/:id", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const clientId = c.req.param("id");
@@ -606,9 +662,17 @@ oauthRoutes.get("/api/v1/oauth/authorize-info", async (c) => {
   if (!client) {
     return c.json({ error: "Unknown client_id" }, 404);
   }
-  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri)) {
+  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri, c.req.url, c.env)) {
     return c.json({ error: "Invalid or unregistered redirect_uri" }, 400);
   }
+  const resCheck = validateResourceIndicator(
+    resource,
+    isLocalDevEnv(c.req.url, c.env),
+  );
+  if (!resCheck.ok) {
+    return c.json({ error: resCheck.error }, 400);
+  }
+  resource = resCheck.value;
   if (client.client_type === "public" && (!codeChallenge || codeChallengeMethod !== "S256")) {
     return c.json(
       { error: "Public OAuth clients must use PKCE (code_challenge with S256)." },
@@ -628,6 +692,7 @@ oauthRoutes.get("/api/v1/oauth/authorize-info", async (c) => {
       homepage_url: client.homepage_url,
       client_type: client.client_type,
     },
+    client_trust: getClientTrust(client),
     redirect_uri: redirectUri,
     scopes: resolveScopes(client, scope),
     state,
@@ -642,7 +707,7 @@ oauthRoutes.get("/api/v1/oauth/authorize-info", async (c) => {
 });
 
 oauthRoutes.post("/api/v1/oauth/authorize", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const body = await c.req.json().catch(() => null);
@@ -694,9 +759,17 @@ oauthRoutes.post("/api/v1/oauth/authorize", async (c) => {
   if (!client) {
     return c.json({ error: "Unknown client_id" }, 404);
   }
-  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri)) {
+  if (!redirectUri || !isAllowedRedirectUri(client, redirectUri, c.req.url, c.env)) {
     return c.json({ error: "Invalid or unregistered redirect_uri" }, 400);
   }
+  const decisionResCheck = validateResourceIndicator(
+    resource,
+    isLocalDevEnv(c.req.url, c.env),
+  );
+  if (!decisionResCheck.ok) {
+    return c.json({ error: decisionResCheck.error }, 400);
+  }
+  resource = decisionResCheck.value;
   if (
     client.client_type === "public" &&
     (!codeChallenge || codeChallengeMethod !== "S256")
@@ -824,14 +897,11 @@ async function issueTokenSet(
 
   if (opts.scopes.includes("openid")) {
     const userClaims = await loadUserClaims(env, opts.userId, opts.scopes);
-    const aud =
-      opts.resource && opts.resource !== opts.clientId
-        ? [opts.clientId, opts.resource]
-        : opts.clientId;
+    // OIDC Core 1.0 §2: NEVER merge RFC 8707 `resource` into id_token `aud` (prevents cross-client confusion).
     const idTokenClaims: Record<string, unknown> = {
       ...(userClaims ?? { sub: opts.userId }),
       iss: origin,
-      aud,
+      aud: opts.clientId,
       iat: nowSec,
       exp: nowSec + ACCESS_TOKEN_TTL_SEC,
       amr: opts.amr,
@@ -900,9 +970,33 @@ oauthRoutes.post("/oauth/token", async (c) => {
         used_at: number | null;
       }>();
 
-    if (!codeRow || codeRow.used_at !== null || codeRow.expires_at <= nowSec) {
+    if (!codeRow || codeRow.expires_at <= nowSec) {
       return c.json(
-        { error: "invalid_grant", error_description: "Authorization code invalid, used, or expired." },
+        { error: "invalid_grant", error_description: "Authorization code invalid or expired." },
+        400,
+      );
+    }
+    if (codeRow.used_at !== null) {
+      // OAuth 2.1 §4.1.2: revoke tokens issued from replayed authorization code
+      const windowStart = codeRow.used_at - 2;
+      await c.env.DB.batch([
+        c.env.DB.prepare(
+          `UPDATE oauth_tokens SET revoked_at = ?
+           WHERE client_id = ? AND user_id = ? AND created_at >= ? AND revoked_at IS NULL`,
+        ).bind(nowSec, codeRow.client_id, codeRow.user_id, windowStart),
+        c.env.DB.prepare(
+          `UPDATE oauth_refresh_tokens SET revoked_at = ?
+           WHERE client_id = ? AND user_id = ? AND created_at >= ? AND revoked_at IS NULL`,
+        ).bind(nowSec, codeRow.client_id, codeRow.user_id, windowStart),
+      ]);
+      await logSecurityEvent(
+        c.env,
+        codeRow.user_id,
+        "oauth_code_replay",
+        `Revoked tokens after authorization code replay for client ${codeRow.client_id}`,
+      );
+      return c.json(
+        { error: "invalid_grant", error_description: "Authorization code already used; associated tokens revoked." },
         400,
       );
     }
@@ -1192,9 +1286,6 @@ oauthRoutes.post("/oauth/revoke", async (c) => {
 oauthRoutes.get("/oauth/authorize", async (_c, next) => {
   await next();
 });
-oauthRoutes.get("/oauth/demo", async (c, next) => {
-  if (!isDevLoginEnabled(c.env)) {
-    return c.json({ error: "Not found" }, 404);
-  }
-  await next();
+oauthRoutes.get("/oauth/demo", (c) => {
+  return c.json({ error: "Not found" }, 404);
 });

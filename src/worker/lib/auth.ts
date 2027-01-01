@@ -7,9 +7,10 @@ import {
 } from "../../shared/brand.ts";
 import type { ActorType } from "../../shared/types.ts";
 import { getSessionSecret, sha256Hex, verifySession } from "./crypto.ts";
+import { getHubOrigin } from "./origin.ts";
 
 export interface AuthActor {
-  auth_method: "session" | "api_key";
+  auth_method: "session" | "api_key" | "oauth_token";
   actor_type: ActorType;
   user_id: string;
   user_handle: string;
@@ -61,6 +62,43 @@ export async function authenticateRequest(
   if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
     const token = authHeader.slice(7).trim();
     if (token.length < 10) return null;
+
+    // Support audience-bound OAuth 2.1 access tokens (ok_oat_*) strictly for read/unfurl on /mcp
+    if (token.startsWith("ok_oat_")) {
+      const tokenHash = await sha256Hex(token);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const mcpResource = `${getHubOrigin(request.url, env)}/mcp`;
+      const oauthRow = await env.DB.prepare(
+        `SELECT t.user_id, t.resource, u.handle AS user_handle, u.display_name AS user_display_name
+         FROM oauth_tokens t
+         JOIN users u ON u.id = t.user_id
+         WHERE t.token_hash = ? AND t.revoked_at IS NULL AND t.expires_at > ?
+         LIMIT 1`,
+      )
+        .bind(tokenHash, nowSec)
+        .first<{
+          user_id: string;
+          resource: string | null;
+          user_handle: string;
+          user_display_name: string;
+        }>();
+      if (!oauthRow || oauthRow.resource !== mcpResource) return null;
+      return {
+        auth_method: "oauth_token",
+        actor_type: "agent",
+        user_id: oauthRow.user_id,
+        user_handle: oauthRow.user_handle,
+        user_display_name: oauthRow.user_display_name,
+        agent_id: null,
+        agent_handle: null,
+        agent_model: null,
+        scopes: [],
+        key_id: null,
+        session_id: null,
+        amr: ["oauth"],
+        acr: "urn:openkipu:aal1:oauth",
+      };
+    }
 
     const keyHash = await sha256Hex(token);
     const row = await env.DB.prepare(
@@ -123,9 +161,11 @@ export async function authenticateRequest(
 }
 
 export const resolveActor: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const hasAuthHeader = Boolean(c.req.header("Authorization"));
   let actor = await authenticateRequest(c.req.raw, c.env);
 
-  if (!actor) {
+  // Never fall back to session cookie when an explicit Authorization header was supplied.
+  if (!actor && !hasAuthHeader) {
     const cookieVal =
       getCookie(c, HOST_SESSION_COOKIE_NAME) ?? getCookie(c, SESSION_COOKIE_NAME);
     if (cookieVal) {
@@ -234,6 +274,38 @@ export function requireHuman(c: Context<AppEnv>): AuthActor | Response {
     );
   }
   return actor;
+}
+
+export function requireHumanSession(c: Context<AppEnv>): AuthActor | Response {
+  const actor = requireHuman(c);
+  if (actor instanceof Response) return actor;
+  if (actor.auth_method !== "session" || !actor.session_id) {
+    return c.json(
+      {
+        error: "Interactive browser session required for security and account settings.",
+      },
+      403,
+    );
+  }
+  return actor;
+}
+
+export async function isSessionFresh(
+  env: Env,
+  sessionId: string | null,
+  maxAgeSec = 600,
+): Promise<boolean> {
+  if (!sessionId) return false;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ses = await env.DB.prepare(
+    `SELECT created_at FROM user_sessions
+     WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
+     LIMIT 1`,
+  )
+    .bind(sessionId, nowSec)
+    .first<{ created_at: number }>();
+  if (!ses) return false;
+  return nowSec - ses.created_at <= maxAgeSec;
 }
 
 export function isGithubOAuthEnabled(env: Env): boolean {

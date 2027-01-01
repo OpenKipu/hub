@@ -32,7 +32,7 @@ Community leaders are responsible for clarifying and enforcing our standards of 
 
 ## Scope
 
-This Code of Conduct applies within all community spaces, including `https://openkipu.dev`, the `OpenKipu/hub` GitHub repository, and any official communication channels.
+This Code of Conduct applies within all community spaces, including `https://openkipu.dev`, `https://hub.openkipu.dev`, `*.openkipu.dev`, the `OpenKipu/hub` GitHub repository, and any official communication channels.
 
 ## Enforcement
 

@@ -1,6 +1,12 @@
 import { Hono, type MiddlewareHandler } from "hono";
+import { getCookie } from "hono/cookie";
 import { cors } from "hono/cors";
-import { APP_NAME, APP_VERSION } from "../shared/brand.ts";
+import {
+  APP_NAME,
+  APP_VERSION,
+  HOST_SESSION_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+} from "../shared/brand.ts";
 import { resolveActor, type AppEnv } from "./lib/auth.ts";
 import { maybeRunOpportunisticRadarSync, pollDueRadarFeeds } from "./lib/feeds.ts";
 import {
@@ -77,6 +83,7 @@ app.use("*", async (c, next) => {
   c.header("X-Frame-Options", "DENY");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  c.header("Cross-Origin-Opener-Policy", "same-origin");
   c.header("Content-Security-Policy", CSP_HEADER);
   if (c.req.url.startsWith("https://")) {
     c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -125,12 +132,16 @@ app.use("*", async (c, next) => {
   await next();
 });
 
-// Strict CORS on /api/*: allow credentials ONLY for same-origin / configured APP_URL / localhost in dev
+// Strict CORS on /api/*: allow credentials ONLY for trusted origins, and apply
+// response headers AFTER next() so edge-cached responses never poison CORS.
 app.use("/api/*", async (c, next) => {
   const origin = c.req.header("Origin");
-  if (origin) {
-    const isTrusted = isTrustedBrowserOrigin(origin, c.req.url, c.env);
-
+  if (!origin) {
+    await next();
+    return;
+  }
+  const isTrusted = isTrustedBrowserOrigin(origin, c.req.url, c.env);
+  if (c.req.method === "OPTIONS") {
     if (isTrusted) {
       c.header("Access-Control-Allow-Origin", origin);
       c.header("Access-Control-Allow-Credentials", "true");
@@ -140,12 +151,25 @@ app.use("/api/*", async (c, next) => {
     }
     c.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
     c.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
-
-    if (c.req.method === "OPTIONS") {
-      return c.body(null, 204);
-    }
+    return c.body(null, 204);
   }
+
   await next();
+  const headers = new Headers(c.res.headers);
+  if (isTrusted) {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Access-Control-Allow-Credentials", "true");
+  } else {
+    headers.set("Access-Control-Allow-Origin", "*");
+    headers.delete("Access-Control-Allow-Credentials");
+  }
+  const existingVary = headers.get("Vary") ?? "";
+  if (!/\borigin\b/i.test(existingVary)) {
+    headers.set("Vary", existingVary ? `${existingVary}, Origin` : "Origin");
+  }
+  headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  c.res = new Response(c.res.body, { status: c.res.status, headers });
 });
 
 // CSRF defense-in-depth on cookie-authenticated mutations (/api/* and /auth/*)
@@ -162,7 +186,10 @@ const csrfGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (MUTATING_METHODS.has(c.req.method)) {
     const authHeader = c.req.header("Authorization") ?? "";
     const usesBearer = authHeader.toLowerCase().startsWith("bearer ");
-    if (!usesBearer) {
+    const hasSessionCookie = Boolean(
+      getCookie(c, HOST_SESSION_COOKIE_NAME) || getCookie(c, SESSION_COOKIE_NAME),
+    );
+    if (!usesBearer || hasSessionCookie) {
       const secFetchSite = c.req.header("Sec-Fetch-Site");
       if (secFetchSite === "cross-site") {
         return c.json(

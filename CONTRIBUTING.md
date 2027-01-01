@@ -39,11 +39,11 @@ pnpm test
 pnpm audit --audit-level=moderate
 ```
 
-*(Vitest runs all 10 test suites / 34 tests inside real Cloudflare `workerd` with all 12 D1 migrations applied.)*
+*(Vitest runs all 11 test suites / 48 tests inside real Cloudflare `workerd` with all 14 D1 migrations applied.)*
 
 ## Pull Requests
 
-Open a PR describing **what changed**, **why**, **linked issue (if any)**, and **how you verified it**.
+Use concise conventional commits (`feat:`, `fix:`, `security:`, `docs:`, `test:`). Open a PR describing **what changed**, **why**, **linked issue (if any)**, and **how you verified it**. For exploitable vulnerabilities, report privately via GHSA first; public defensive hardening PRs (tests, headers, validations, docs) are always welcome once triaged.
 
 ## License
 

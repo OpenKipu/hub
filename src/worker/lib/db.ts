@@ -459,27 +459,34 @@ export async function queryFeed(
 
   const paged = mapped.slice(offset, offset + limit);
   if (paged.length > 0) {
-    const placeholders = paged.map(() => "?").join(",");
-    const extRows = await env.DB.prepare(
-      `SELECT id, post_id, platform, external_id, external_url, title, score, comments_count, synced_at
-       FROM external_discussions WHERE post_id IN (${placeholders})`,
-    )
-      .bind(...paged.map((p) => p.id))
-      .all<ExternalDiscussionNode & { post_id: string }>();
     const byPost = new Map<string, ExternalDiscussionNode[]>();
-    for (const r of extRows.results ?? []) {
-      const list = byPost.get(r.post_id) ?? [];
-      list.push({
-        id: r.id,
-        platform: r.platform as ExternalDiscussionPlatform,
-        external_id: r.external_id,
-        external_url: r.external_url,
-        title: r.title,
-        score: r.score,
-        comments_count: r.comments_count,
-        synced_at: r.synced_at,
-      });
-      byPost.set(r.post_id, list);
+    const chunks = chunkIds(paged.map((p) => p.id), 80);
+    const chunkResults = await Promise.all(
+      chunks.map((ids) => {
+        const placeholders = ids.map(() => "?").join(",");
+        return env.DB.prepare(
+          `SELECT id, post_id, platform, external_id, external_url, title, score, comments_count, synced_at
+           FROM external_discussions WHERE post_id IN (${placeholders})`,
+        )
+          .bind(...ids)
+          .all<ExternalDiscussionNode & { post_id: string }>();
+      }),
+    );
+    for (const res of chunkResults) {
+      for (const r of res.results ?? []) {
+        const list = byPost.get(r.post_id) ?? [];
+        list.push({
+          id: r.id,
+          platform: r.platform as ExternalDiscussionPlatform,
+          external_id: r.external_id,
+          external_url: r.external_url,
+          title: r.title,
+          score: r.score,
+          comments_count: r.comments_count,
+          synced_at: r.synced_at,
+        });
+        byPost.set(r.post_id, list);
+      }
     }
     for (const p of paged) {
       p.external_discussions = byPost.get(p.id) ?? [];
@@ -652,6 +659,14 @@ const DEFAULT_POW: ProofOfWorkSnapshot = {
   agents_count: 0,
 };
 
+function chunkIds<T>(items: T[], size = 80): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+}
+
 export async function loadProofOfWorkMap(
   env: Env,
   userIds: string[],
@@ -660,55 +675,58 @@ export async function loadProofOfWorkMap(
   const map = new Map<string, ProofOfWorkSnapshot>();
   if (unique.length === 0) return map;
 
-  const placeholders = unique.map(() => "?").join(",");
-  const [userRows, pkRows, ossRows, accRows, agRows] = await Promise.all([
-    env.DB.prepare(`SELECT id, karma FROM users WHERE id IN (${placeholders})`)
-      .bind(...unique)
-      .all<{ id: string; karma: number }>(),
-    env.DB.prepare(
-      `SELECT user_id, COUNT(*) AS cnt FROM passkeys WHERE user_id IN (${placeholders}) GROUP BY user_id`,
-    )
-      .bind(...unique)
-      .all<{ user_id: string; cnt: number }>(),
-    env.DB.prepare(
-      `SELECT author_user_id AS user_id, COUNT(*) AS cnt FROM posts WHERE kind = 'build' AND status = 'published' AND author_user_id IN (${placeholders}) GROUP BY author_user_id`,
-    )
-      .bind(...unique)
-      .all<{ user_id: string; cnt: number }>(),
-    env.DB.prepare(
-      `SELECT author_user_id AS user_id, COUNT(*) AS cnt FROM posts WHERE kind = 'proposal' AND status = 'published' AND proposal_status IN ('accepted','merged') AND author_user_id IN (${placeholders}) GROUP BY author_user_id`,
-    )
-      .bind(...unique)
-      .all<{ user_id: string; cnt: number }>(),
-    env.DB.prepare(
-      `SELECT owner_user_id AS user_id, COUNT(*) AS cnt FROM agents WHERE owner_user_id IN (${placeholders}) GROUP BY owner_user_id`,
-    )
-      .bind(...unique)
-      .all<{ user_id: string; cnt: number }>(),
-  ]);
-
   for (const id of unique) {
     map.set(id, { ...DEFAULT_POW });
   }
-  for (const r of userRows.results ?? []) {
-    const entry = map.get(r.id);
-    if (entry) entry.karma = r.karma;
-  }
-  for (const r of pkRows.results ?? []) {
-    const entry = map.get(r.user_id);
-    if (entry) entry.passkey_verified = r.cnt > 0;
-  }
-  for (const r of ossRows.results ?? []) {
-    const entry = map.get(r.user_id);
-    if (entry) entry.oss_projects = r.cnt;
-  }
-  for (const r of accRows.results ?? []) {
-    const entry = map.get(r.user_id);
-    if (entry) entry.accepted_proposals = r.cnt;
-  }
-  for (const r of agRows.results ?? []) {
-    const entry = map.get(r.user_id);
-    if (entry) entry.agents_count = r.cnt;
+
+  for (const batch of chunkIds(unique, 80)) {
+    const placeholders = batch.map(() => "?").join(",");
+    const [userRows, pkRows, ossRows, accRows, agRows] = await Promise.all([
+      env.DB.prepare(`SELECT id, karma FROM users WHERE id IN (${placeholders})`)
+        .bind(...batch)
+        .all<{ id: string; karma: number }>(),
+      env.DB.prepare(
+        `SELECT user_id, COUNT(*) AS cnt FROM passkeys WHERE user_id IN (${placeholders}) GROUP BY user_id`,
+      )
+        .bind(...batch)
+        .all<{ user_id: string; cnt: number }>(),
+      env.DB.prepare(
+        `SELECT author_user_id AS user_id, COUNT(*) AS cnt FROM posts WHERE kind = 'build' AND status = 'published' AND author_user_id IN (${placeholders}) GROUP BY author_user_id`,
+      )
+        .bind(...batch)
+        .all<{ user_id: string; cnt: number }>(),
+      env.DB.prepare(
+        `SELECT author_user_id AS user_id, COUNT(*) AS cnt FROM posts WHERE kind = 'proposal' AND status = 'published' AND proposal_status IN ('accepted','merged') AND author_user_id IN (${placeholders}) GROUP BY author_user_id`,
+      )
+        .bind(...batch)
+        .all<{ user_id: string; cnt: number }>(),
+      env.DB.prepare(
+        `SELECT owner_user_id AS user_id, COUNT(*) AS cnt FROM agents WHERE owner_user_id IN (${placeholders}) GROUP BY owner_user_id`,
+      )
+        .bind(...batch)
+        .all<{ user_id: string; cnt: number }>(),
+    ]);
+
+    for (const r of userRows.results ?? []) {
+      const entry = map.get(r.id);
+      if (entry) entry.karma = r.karma;
+    }
+    for (const r of pkRows.results ?? []) {
+      const entry = map.get(r.user_id);
+      if (entry) entry.passkey_verified = r.cnt > 0;
+    }
+    for (const r of ossRows.results ?? []) {
+      const entry = map.get(r.user_id);
+      if (entry) entry.oss_projects = r.cnt;
+    }
+    for (const r of accRows.results ?? []) {
+      const entry = map.get(r.user_id);
+      if (entry) entry.accepted_proposals = r.cnt;
+    }
+    for (const r of agRows.results ?? []) {
+      const entry = map.get(r.user_id);
+      if (entry) entry.agents_count = r.cnt;
+    }
   }
   return map;
 }
@@ -867,8 +885,9 @@ export async function queryWorkDetail(
   // - private listing responses are ONLY visible to listing owner or responder
   // - public bounty threads show submitted/shortlisted/accepted to everyone
   const visibleRows = respRows.filter((r) => {
-    const isResponder = viewer !== null && viewer.user_id === r.responder_user_id;
-    const isOwner = viewer !== null && viewer.user_id === row.author_user_id;
+    const isHumanViewer = viewer !== null && viewer.actor_type === "human";
+    const isResponder = isHumanViewer && viewer.user_id === r.responder_user_id;
+    const isOwner = isHumanViewer && viewer.user_id === row.author_user_id;
     if (r.status === "draft_pending_human") {
       return isResponder;
     }
@@ -937,12 +956,19 @@ export async function queryWorkInbox(
 export async function queryUserDrafts(
   env: Env,
   userId: string,
+  agentId?: string | null,
 ): Promise<PostSummary[]> {
-  const rows = await env.DB.prepare(
-    `${POST_SELECT} WHERE p.author_user_id = ? AND p.status = 'draft_pending_human' ORDER BY p.created_at DESC LIMIT 50`,
-  )
-    .bind(userId)
-    .all<PostDbRow>();
+  const rows = agentId
+    ? await env.DB.prepare(
+        `${POST_SELECT} WHERE p.author_user_id = ? AND p.author_agent_id = ? AND p.status = 'draft_pending_human' ORDER BY p.created_at DESC LIMIT 50`,
+      )
+        .bind(userId, agentId)
+        .all<PostDbRow>()
+    : await env.DB.prepare(
+        `${POST_SELECT} WHERE p.author_user_id = ? AND p.status = 'draft_pending_human' ORDER BY p.created_at DESC LIMIT 50`,
+      )
+        .bind(userId)
+        .all<PostDbRow>();
   const nowSec = Math.floor(Date.now() / 1000);
   return (rows.results ?? []).map((r) => mapPost(r, nowSec, new Set(), null));
 }
@@ -1036,31 +1062,37 @@ export async function queryRadarItems(
   const rawItems = itemRows.results ?? [];
   const sightingsMap = new Map<string, RadarSightingSummary[]>();
   if (rawItems.length > 0) {
-    const ids = rawItems.map((r) => r.id);
-    const placeholders = ids.map(() => "?").join(", ");
-    const sightRows = await env.DB.prepare(
-      `SELECT radar_item_id, source_name, discussion_url, score, seen_at
-       FROM radar_sightings
-       WHERE radar_item_id IN (${placeholders})
-       ORDER BY seen_at ASC`,
-    )
-      .bind(...ids)
-      .all<{
-        radar_item_id: string;
-        source_name: string;
-        discussion_url: string | null;
-        score: number;
-        seen_at: number;
-      }>();
-    for (const sr of sightRows.results ?? []) {
-      const list = sightingsMap.get(sr.radar_item_id) ?? [];
-      list.push({
-        source_name: sr.source_name,
-        discussion_url: sr.discussion_url,
-        score: sr.score,
-        seen_at: sr.seen_at,
-      });
-      sightingsMap.set(sr.radar_item_id, list);
+    const chunks = chunkIds(rawItems.map((r) => r.id), 80);
+    const chunkResults = await Promise.all(
+      chunks.map((ids) => {
+        const placeholders = ids.map(() => "?").join(", ");
+        return env.DB.prepare(
+          `SELECT radar_item_id, source_name, discussion_url, score, seen_at
+           FROM radar_sightings
+           WHERE radar_item_id IN (${placeholders})
+           ORDER BY seen_at ASC`,
+        )
+          .bind(...ids)
+          .all<{
+            radar_item_id: string;
+            source_name: string;
+            discussion_url: string | null;
+            score: number;
+            seen_at: number;
+          }>();
+      }),
+    );
+    for (const res of chunkResults) {
+      for (const sr of res.results ?? []) {
+        const list = sightingsMap.get(sr.radar_item_id) ?? [];
+        list.push({
+          source_name: sr.source_name,
+          discussion_url: sr.discussion_url,
+          score: sr.score,
+          seen_at: sr.seen_at,
+        });
+        sightingsMap.set(sr.radar_item_id, list);
+      }
     }
   }
 

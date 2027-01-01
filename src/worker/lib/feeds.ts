@@ -2,6 +2,7 @@ import type { RadarCategory } from "../../shared/types.ts";
 import { randomId } from "./crypto.ts";
 import { syncStaleOssProjects } from "./oss.ts";
 import { sanitizeText } from "./sanitize.ts";
+import { readResponseTextCapped, safeFetchFollowingRedirects } from "./ssrf.ts";
 import { hashNormalizedUrl, parseGitHubRepoUrl } from "./urls.ts";
 
 const USER_AGENT = "OpenKipuBot/1.0 (+https://openkipu.dev)";
@@ -49,8 +50,20 @@ function decodeXmlEntities(input: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const cp = parseInt(hex, 16);
+      if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+        return "";
+      }
+      return String.fromCodePoint(cp);
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const cp = parseInt(dec, 10);
+      if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+        return "";
+      }
+      return String.fromCodePoint(cp);
+    })
     .replace(/&amp;/g, "&");
 }
 
@@ -119,12 +132,12 @@ export function parseFeedXml(raw: string, fallbackSiteUrl: string): ParsedFeedEn
           const title = it.title ? stripTagsAndTruncate(it.title, 180) : "";
           const linkRaw = it.url ?? it.external_url ?? fallbackSiteUrl;
           let link = linkRaw.trim();
-          if (!/^https?:\/\//i.test(link)) {
-            try {
-              link = new URL(link, fallbackSiteUrl).toString();
-            } catch {
-              continue;
-            }
+          try {
+            const resolved = new URL(link, fallbackSiteUrl);
+            if (resolved.protocol !== "http:" && resolved.protocol !== "https:") continue;
+            link = resolved.toString();
+          } catch {
+            continue;
           }
           if (!title) continue;
           const dateStr = it.date_published ?? it.date_modified;
@@ -164,12 +177,12 @@ export function parseFeedXml(raw: string, fallbackSiteUrl: string): ParsedFeedEn
       const rawComments = extractTag(item, "comments");
       const title = rawTitle ? stripTagsAndTruncate(rawTitle, 180) : "";
       let link = rawLink ? decodeXmlEntities(rawLink).trim() : fallbackSiteUrl;
-      if (!/^https?:\/\//i.test(link)) {
-        try {
-          link = new URL(link, fallbackSiteUrl).toString();
-        } catch {
-          continue;
-        }
+      try {
+        const resolved = new URL(link, fallbackSiteUrl);
+        if (resolved.protocol !== "http:" && resolved.protocol !== "https:") continue;
+        link = resolved.toString();
+      } catch {
+        continue;
       }
       if (!title) continue;
       let commentsUrl: string | null = null;
@@ -202,12 +215,12 @@ export function parseFeedXml(raw: string, fallbackSiteUrl: string): ParsedFeedEn
     const rawDate = extractTag(entry, "published") ?? extractTag(entry, "updated");
     const title = rawTitle ? stripTagsAndTruncate(rawTitle, 180) : "";
     let link = altLink ? decodeXmlEntities(altLink[1]).trim() : fallbackSiteUrl;
-    if (!/^https?:\/\//i.test(link)) {
-      try {
-        link = new URL(link, fallbackSiteUrl).toString();
-      } catch {
-        continue;
-      }
+    try {
+      const resolved = new URL(link, fallbackSiteUrl);
+      if (resolved.protocol !== "http:" && resolved.protocol !== "https:") continue;
+      link = resolved.toString();
+    } catch {
+      continue;
     }
     if (!title) continue;
     const parsedTs = rawDate ? Math.floor(Date.parse(decodeXmlEntities(rawDate).trim()) / 1000) : NaN;
@@ -410,13 +423,11 @@ export async function pollDueRadarFeeds(
     if (feed.last_modified) headers["If-Modified-Since"] = feed.last_modified;
 
     try {
-      const res = await fetch(feed.feed_url, {
-        headers,
-        signal: AbortSignal.timeout(5000),
-      });
+      const { response: res } = await safeFetchFollowingRedirects(feed.feed_url, headers, 7000);
 
       const nextPoll = nowSec + Math.max(feed.poll_interval_sec, 1800);
       if (res.status === 304) {
+        await res.body?.cancel().catch(() => {});
         skipped304 += 1;
         await env.DB.prepare(
           `UPDATE radar_feeds SET last_polled_at = ?, next_poll_at = ?, last_error = NULL WHERE id = ?`,
@@ -427,6 +438,7 @@ export async function pollDueRadarFeeds(
       }
 
       if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
         await env.DB.prepare(
           `UPDATE radar_feeds SET last_polled_at = ?, next_poll_at = ?, last_error = ? WHERE id = ?`,
         )
@@ -435,7 +447,7 @@ export async function pollDueRadarFeeds(
         return;
       }
 
-      const raw = await res.text();
+      const raw = await readResponseTextCapped(res, 512 * 1024);
       const entries = parseFeedXml(raw, feed.site_url);
       for (const e of entries) {
         const outcome = await ingestRadarEntry(env, feed, e, nowSec);

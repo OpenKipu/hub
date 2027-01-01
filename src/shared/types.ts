@@ -209,6 +209,7 @@ export interface OAuthAuthorizeInfo {
     homepage_url: string;
     client_type: OAuthClientType;
   };
+  client_trust?: "first_party" | "community" | "unverified_dcr";
   redirect_uri: string;
   scopes: string[];
   state: string | null;

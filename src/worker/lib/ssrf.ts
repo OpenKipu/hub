@@ -45,42 +45,146 @@ export function isOsiApprovedSpdx(spdx: string | null | undefined): boolean {
   return false;
 }
 
-export function isPrivateOrReservedIp(ipRaw: string): boolean {
-  const ip = ipRaw.trim().toLowerCase().replace(/^\[|\]$/g, "");
-  // IPv4 check
+function parseIpv4ToInt(ip: string): number | null {
   const v4Parts = ip.split(".");
-  if (v4Parts.length === 4 && v4Parts.every((p) => /^\d{1,3}$/.test(p))) {
-    const nums = v4Parts.map(Number);
-    if (nums.some((n) => n < 0 || n > 255)) return true;
-    const [a, b] = nums;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a >= 224) return true; // multicast & reserved
-    return false;
+  if (v4Parts.length !== 4 || !v4Parts.every((p) => /^\d{1,3}$/.test(p))) {
+    return null;
+  }
+  const nums = v4Parts.map(Number);
+  if (nums.some((n) => n < 0 || n > 255)) return null;
+  return (((nums[0] << 24) | (nums[1] << 16) | (nums[2] << 8) | nums[3]) >>> 0);
+}
+
+function isPrivateIpv4Int(n: number): boolean {
+  const inCidr = (base: number, bits: number): boolean => {
+    const mask = bits === 0 ? 0 : ((0xffffffff << (32 - bits)) >>> 0);
+    return (n & mask) === (base & mask);
+  };
+  return (
+    inCidr(0x00000000, 8) || // 0.0.0.0/8
+    inCidr(0x0a000000, 8) || // 10.0.0.0/8
+    inCidr(0x64400000, 10) || // 100.64.0.0/10 (CGNAT)
+    inCidr(0x7f000000, 8) || // 127.0.0.0/8 (loopback)
+    inCidr(0xa9fe0000, 16) || // 169.254.0.0/16 (link-local / metadata)
+    inCidr(0xac100000, 12) || // 172.16.0.0/12
+    inCidr(0xc0000000, 24) || // 192.0.0.0/24
+    inCidr(0xc0000200, 24) || // 192.0.2.0/24 (TEST-NET-1)
+    inCidr(0xc0a80000, 16) || // 192.168.0.0/16
+    inCidr(0xc6120000, 15) || // 198.18.0.0/15 (benchmark)
+    inCidr(0xc6336400, 24) || // 198.51.100.0/24 (TEST-NET-2)
+    inCidr(0xcb007100, 24) || // 203.0.113.0/24 (TEST-NET-3)
+    inCidr(0xe0000000, 3) // 224.0.0.0/3 (multicast + reserved)
+  );
+}
+
+function parseIpv6ToBigInt(ipRaw: string): bigint | null {
+  let ip = ipRaw.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const zoneIdx = ip.indexOf("%");
+  if (zoneIdx !== -1) ip = ip.slice(0, zoneIdx);
+  if (!ip.includes(":")) return null;
+
+  // Convert trailing embedded IPv4 dotted-quad into two hex groups
+  const lastColon = ip.lastIndexOf(":");
+  const tail = ip.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const v4Int = parseIpv4ToInt(tail);
+    if (v4Int === null) return null;
+    const hi = ((v4Int >>> 16) & 0xffff).toString(16);
+    const lo = (v4Int & 0xffff).toString(16);
+    ip = `${ip.slice(0, lastColon + 1)}${hi}:${lo}`;
   }
 
-  // IPv6 check
+  const dblIdx = ip.indexOf("::");
+  if (dblIdx !== -1 && ip.indexOf("::", dblIdx + 1) !== -1) {
+    return null; // multiple :: forbidden
+  }
+
+  let groups: string[];
+  if (dblIdx !== -1) {
+    const left = ip.slice(0, dblIdx).split(":").filter(Boolean);
+    const right = ip.slice(dblIdx + 2).split(":").filter(Boolean);
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    groups = [...left, ...Array(missing).fill("0"), ...right];
+  } else {
+    groups = ip.split(":");
+    if (groups.length !== 8) return null;
+  }
+
+  let val = 0n;
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    val = (val << 16n) | BigInt(parseInt(g, 16));
+  }
+  return val;
+}
+
+function inIpv6Cidr(val: bigint, prefixHex: string, bits: number): boolean {
+  const prefix = BigInt(prefixHex);
+  const shift = BigInt(128 - bits);
+  return (val >> shift) === (prefix >> shift);
+}
+
+export function isPrivateOrReservedIp(ipRaw: string): boolean {
+  const ip = ipRaw.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  // Only run IPv4 check when string looks like a dotted-numeric IPv4 literal
+  if (/^\d+(?:\.\d+)*$/.test(ip)) {
+    const v4 = parseIpv4ToInt(ip);
+    if (v4 === null) return true;
+    return isPrivateIpv4Int(v4);
+  }
+
   if (ip.includes(":")) {
-    if (ip === "::" || ip === "::1") return true;
-    if (ip.startsWith("fc") || ip.startsWith("fd")) return true; // ULA fc00::/7
-    if (ip.startsWith("fe8") || ip.startsWith("fe9") || ip.startsWith("fea") || ip.startsWith("feb")) {
-      return true; // link-local fe80::/10
+    const v6 = parseIpv6ToBigInt(ip);
+    if (v6 === null) return true; // malformed IPv6 fails closed
+    // Unspecified (::) and loopback (::1) and deprecated IPv4-compatible (::/96)
+    if (v6 === 0n || v6 === 1n) return true;
+    if (inIpv6Cidr(v6, "0x0", 96)) return true;
+    // IPv4-mapped (::ffff:0:0/96)
+    if (inIpv6Cidr(v6, "0x00000000000000000000ffff00000000", 96)) {
+      const embeddedV4 = Number(v6 & 0xffffffffn) >>> 0;
+      return isPrivateIpv4Int(embeddedV4);
     }
-    if (ip.startsWith("::ffff:")) {
-      const mapped = ip.slice("::ffff:".length);
-      if (mapped.includes(".")) return isPrivateOrReservedIp(mapped);
-      return true;
+    // NAT64 well-known (64:ff9b::/96) and local-use (64:ff9b:1::/48)
+    if (inIpv6Cidr(v6, "0x0064ff9b000000000000000000000000", 96)) {
+      const embeddedV4 = Number(v6 & 0xffffffffn) >>> 0;
+      return isPrivateIpv4Int(embeddedV4);
     }
+    if (inIpv6Cidr(v6, "0x0064ff9b000100000000000000000000", 48)) return true;
+    // Discard-only (100::/64)
+    if (inIpv6Cidr(v6, "0x01000000000000000000000000000000", 64)) return true;
+    // Teredo (2001:0000::/32)
+    if (inIpv6Cidr(v6, "0x20010000000000000000000000000000", 32)) return true;
+    // Documentation (2001:db8::/32)
+    if (inIpv6Cidr(v6, "0x20010db8000000000000000000000000", 32)) return true;
+    // 6to4 (2002::/16) — extract embedded IPv4 in bits 16..47
+    if (inIpv6Cidr(v6, "0x20020000000000000000000000000000", 16)) {
+      const embeddedV4 = Number((v6 >> 80n) & 0xffffffffn) >>> 0;
+      return isPrivateIpv4Int(embeddedV4);
+    }
+    // ULA (fc00::/7)
+    if (inIpv6Cidr(v6, "0xfc000000000000000000000000000000", 7)) return true;
+    // Link-local (fe80::/10)
+    if (inIpv6Cidr(v6, "0xfe800000000000000000000000000000", 10)) return true;
+    // Deprecated site-local (fec0::/10)
+    if (inIpv6Cidr(v6, "0xfec00000000000000000000000000000", 10)) return true;
+    // Multicast (ff00::/8)
+    if (inIpv6Cidr(v6, "0xff000000000000000000000000000000", 8)) return true;
     return false;
   }
 
   return false;
 }
 
-async function resolveDnsIps(hostname: string, type: "A" | "AAAA"): Promise<string[]> {
+function isLiteralIp(host: string): boolean {
+  const clean = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return parseIpv4ToInt(clean) !== null || clean.includes(":");
+}
+
+async function resolveDnsIps(
+  hostname: string,
+  type: "A" | "AAAA",
+): Promise<{ ok: boolean; ips: string[] }> {
   try {
     const res = await fetch(
       `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(hostname)}&type=${type}`,
@@ -89,17 +193,56 @@ async function resolveDnsIps(hostname: string, type: "A" | "AAAA"): Promise<stri
         signal: AbortSignal.timeout(3000),
       },
     );
-    if (!res.ok) return [];
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, ips: [] };
+    }
     const data = (await res.json()) as {
       Answer?: Array<{ type: number; data: string }>;
     };
     const expectedType = type === "A" ? 1 : 28;
-    return (data.Answer ?? [])
+    const ips = (data.Answer ?? [])
       .filter((a) => a.type === expectedType && typeof a.data === "string")
       .map((a) => a.data);
+    return { ok: true, ips };
   } catch {
-    return [];
+    return { ok: false, ips: [] };
   }
+}
+
+export async function readResponseTextCapped(
+  res: Response,
+  maxBytes = 512 * 1024,
+): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        const remaining = maxBytes - total;
+        if (value.byteLength > remaining) {
+          chunks.push(value.subarray(0, remaining));
+          total += remaining;
+          break;
+        }
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const ch of chunks) {
+    merged.set(ch, offset);
+    offset += ch.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(merged);
 }
 
 export async function assertSafePublicUrl(
@@ -123,17 +266,23 @@ export async function assertSafePublicUrl(
     host.endsWith(".localhost") ||
     host.endsWith(".local") ||
     host.endsWith(".internal") ||
+    host === "openkipu.dev" ||
+    host.endsWith(".openkipu.dev") ||
     isPrivateOrReservedIp(host)
   ) {
     throw new Error("Private, loopback, or internal hostnames are blocked (SSRF protection).");
   }
 
-  if (!opts?.skipDns) {
+  if (!opts?.skipDns && !isLiteralIp(host)) {
     const [v4, v6] = await Promise.all([
       resolveDnsIps(host, "A"),
       resolveDnsIps(host, "AAAA"),
     ]);
-    for (const ip of [...v4, ...v6]) {
+    const allIps = [...v4.ips, ...v6.ips];
+    if ((!v4.ok && !v6.ok) || allIps.length === 0) {
+      throw new Error("Unable to verify public DNS resolution for target host.");
+    }
+    for (const ip of allIps) {
       if (isPrivateOrReservedIp(ip)) {
         throw new Error("Target hostname resolves to a private or reserved IP address.");
       }
@@ -162,6 +311,7 @@ export async function safeFetchFollowingRedirects(
 
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("Location");
+      await res.body?.cancel().catch(() => {});
       if (!loc) return { response: res, finalUrl: safeUrl.toString() };
       current = new URL(loc, safeUrl).toString();
       continue;
@@ -305,11 +455,29 @@ export async function unfurlPublicUrl(rawUrl: string, env: Env): Promise<UnfurlR
     { Accept: "text/html,application/xhtml+xml" },
   );
 
+  // Recompute canonical URL & dedupe check if redirects changed the final URL
+  let finalNormalized = normalized;
+  let finalHash = hash;
+  let finalExisting = existing;
+  if (finalUrl !== safeInitial.toString()) {
+    const hFinal = await hashNormalizedUrl(finalUrl);
+    finalNormalized = hFinal.normalized;
+    finalHash = hFinal.hash;
+    finalExisting = await env.DB.prepare(
+      `SELECT id, title FROM posts
+       WHERE normalized_url_hash = ? AND status = 'published' AND merged_into_post_id IS NULL
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+      .bind(finalHash)
+      .first<{ id: string; title: string }>();
+  }
+
   if (response.headers.get("TDM-Reservation") === "1") {
+    await response.body?.cancel().catch(() => {});
     return {
       url: finalUrl,
-      normalized_url: normalized,
-      normalized_url_hash: hash,
+      normalized_url: finalNormalized,
+      normalized_url_hash: finalHash,
       suggested_kind: "news",
       title: new URL(finalUrl).hostname,
       description: "",
@@ -321,17 +489,18 @@ export async function unfurlPublicUrl(rawUrl: string, env: Env): Promise<UnfurlR
       tags: [],
       stars: null,
       latest_release_tag: null,
-      existing_post_id: existing?.id ?? null,
-      existing_post_title: existing?.title ?? null,
+      existing_post_id: finalExisting?.id ?? null,
+      existing_post_title: finalExisting?.title ?? null,
     };
   }
 
   const ct = (response.headers.get("Content-Type") ?? "").toLowerCase();
   if (!response.ok || !ct.includes("text/html")) {
+    await response.body?.cancel().catch(() => {});
     return {
       url: finalUrl,
-      normalized_url: normalized,
-      normalized_url_hash: hash,
+      normalized_url: finalNormalized,
+      normalized_url_hash: finalHash,
       suggested_kind: "news",
       title: new URL(finalUrl).hostname,
       description: "",
@@ -343,8 +512,8 @@ export async function unfurlPublicUrl(rawUrl: string, env: Env): Promise<UnfurlR
       tags: [],
       stars: null,
       latest_release_tag: null,
-      existing_post_id: existing?.id ?? null,
-      existing_post_title: existing?.title ?? null,
+      existing_post_id: finalExisting?.id ?? null,
+      existing_post_title: finalExisting?.title ?? null,
     };
   }
 
@@ -409,8 +578,8 @@ export async function unfurlPublicUrl(rawUrl: string, env: Env): Promise<UnfurlR
 
   return {
     url: finalUrl,
-    normalized_url: normalized,
-    normalized_url_hash: hash,
+    normalized_url: finalNormalized,
+    normalized_url_hash: finalHash,
     suggested_kind: "news",
     title,
     description,
@@ -422,7 +591,7 @@ export async function unfurlPublicUrl(rawUrl: string, env: Env): Promise<UnfurlR
     tags: [],
     stars: null,
     latest_release_tag: null,
-    existing_post_id: existing?.id ?? null,
-    existing_post_title: existing?.title ?? null,
+    existing_post_id: finalExisting?.id ?? null,
+    existing_post_title: finalExisting?.title ?? null,
   };
 }

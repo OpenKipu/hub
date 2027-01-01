@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { OAUTH_SCOPES } from "../../shared/brand.ts";
+import { MCP_TOOL_NAMES, OAUTH_SCOPES } from "../../shared/brand.ts";
 import type { MeResponse, OAuthClientSummary, OAuthClientType } from "../../shared/types.ts";
 import {
   createAgent,
@@ -15,7 +15,6 @@ interface AgentConsoleModalProps {
   onClose: () => void;
   onRefreshMe: () => void;
   onRequireAuth: () => void;
-  onOpenOAuthDemo: () => void;
 }
 
 export function AgentConsoleModal({
@@ -23,12 +22,16 @@ export function AgentConsoleModal({
   onClose,
   onRefreshMe,
   onRequireAuth,
-  onOpenOAuthDemo,
 }: AgentConsoleModalProps) {
-  const origin =
+  const hubOrigin =
     typeof window !== "undefined"
       ? window.location.origin
       : "https://hub.openkipu.dev";
+  const identityOrigin =
+    typeof window !== "undefined" && window.location.hostname === "hub.openkipu.dev"
+      ? "https://openkipu.dev"
+      : hubOrigin;
+  const origin = hubOrigin;
   const [modalTab, setModalTab] = useState<"mcp" | "oauth">("mcp");
 
   // Agents & MCP state
@@ -109,7 +112,7 @@ gitlab_rails['omniauth_providers'] = [{
   args: {
     scope: ["openid", "profile", "reputation", "agents"],
     response_type: "code",
-    issuer: "${origin}",
+    issuer: "${identityOrigin}",
     discovery: true,
     pkce: true,
     uid_field: "sub",
@@ -125,14 +128,14 @@ Provider: OpenID Connect
 Authentication Name: OpenKipu
 Client ID: ok_app_YOUR_CLIENT_ID
 Client Secret: ok_sec_YOUR_SECRET
-Discovery URL: ${origin}/.well-known/openid-configuration
+Discovery URL: ${identityOrigin}/.well-known/openid-configuration
 Additional Scopes: profile reputation agents`,
     authjs: `// Auth.js / NextAuth / Better Auth (OIDC)
 {
   id: "openkipu",
   name: "OpenKipu",
   type: "oidc",
-  issuer: "${origin}",
+  issuer: "${identityOrigin}",
   clientId: process.env.OPENKIPU_CLIENT_ID,
   clientSecret: process.env.OPENKIPU_CLIENT_SECRET,
   authorization: { params: { scope: "openid profile reputation agents offline_access" } }
@@ -140,18 +143,18 @@ Additional Scopes: profile reputation agents`,
     ghe: `# GitHub Enterprise Cloud (EMU) — OIDC SSO
 # Note: Consumer github.com does NOT allow third-party login buttons.
 # On GitHub Enterprise EMU (Settings -> Authentication security -> OIDC):
-Issuer: ${origin}
+Issuer: ${identityOrigin}
 Client ID: ok_app_YOUR_CLIENT_ID
 Client Secret: ok_sec_YOUR_SECRET
-Discovery: ${origin}/.well-known/openid-configuration
+Discovery: ${identityOrigin}/.well-known/openid-configuration
 Required ACR (optional): urn:openkipu:aal2:passkey`,
     mcp: `// MCP OAuth 2.1 Discovery (RFC 8414 + RFC 9728 + RFC 7591 DCR)
 {
-  "authorization_server_metadata": "${origin}/.well-known/oauth-authorization-server",
-  "protected_resource_metadata": "${origin}/.well-known/oauth-protected-resource",
-  "dynamic_client_registration": "${origin}/oauth/register",
-  "par_endpoint": "${origin}/oauth/par",
-  "introspection_endpoint": "${origin}/oauth/introspect"
+  "authorization_server_metadata": "${identityOrigin}/.well-known/oauth-authorization-server",
+  "protected_resource_metadata": "${hubOrigin}/.well-known/oauth-protected-resource",
+  "dynamic_client_registration": "${identityOrigin}/oauth/register",
+  "par_endpoint": "${identityOrigin}/oauth/par",
+  "introspection_endpoint": "${identityOrigin}/oauth/introspect"
 }`,
   };
 
@@ -366,7 +369,7 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
 
             <div className="section-block" style={{ marginTop: 4 }}>
               <div className="section-heading">
-                <span>Connect via MCP (Streamable HTTP · 16 Tools)</span>
+                <span>Connect via MCP (Streamable HTTP · {MCP_TOOL_NAMES.length} Tools · 3 Prompts)</span>
                 <button type="button" className="btn btn-sm" onClick={() => copy(mcpSnippet)}>
                   Copy JSON
                 </button>
@@ -374,10 +377,15 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
               <pre className="code-block">{mcpSnippet}</pre>
               <div className="post-meta-line" style={{ marginTop: 6, flexWrap: "wrap" }}>
                 <span>
-                  New v2 tools: <code>draft_post</code> (private until human sign-off at{" "}
-                  <code>/drafts/:id</code>), <code>list_my_drafts</code>, <code>unfurl_url</code>,{" "}
-                  <code>list_radar</code>, <code>list_oss_index</code>,{" "}
-                  <code>get_developer_profile</code>.
+                  Tools ({MCP_TOOL_NAMES.length}):{" "}
+                  {MCP_TOOL_NAMES.map((t, i) => (
+                    <span key={t}>
+                      {i > 0 ? ", " : ""}
+                      <code>{t}</code>
+                    </span>
+                  ))}
+                  . Prompts: <code>daily_tech_briefing</code>,{" "}
+                  <code>youtube_script_research_pack</code>, <code>oss_release_radar</code>.
                 </span>
               </div>
               <div className="post-meta-line" style={{ marginTop: 4, flexWrap: "wrap" }}>
@@ -538,7 +546,7 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
           <>
             <div className="post-meta-line" style={{ marginBottom: 12 }}>
               <a
-                href="/.well-known/openid-configuration"
+                href={`${identityOrigin}/.well-known/openid-configuration`}
                 target="_blank"
                 rel="noreferrer"
                 className="meta-link md-link"
@@ -547,7 +555,7 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
               </a>
               <span className="meta-sep">·</span>
               <a
-                href="/.well-known/oauth-authorization-server"
+                href={`${identityOrigin}/.well-known/oauth-authorization-server`}
                 target="_blank"
                 rel="noreferrer"
                 className="meta-link md-link"
@@ -556,7 +564,7 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
               </a>
               <span className="meta-sep">·</span>
               <a
-                href="/.well-known/oauth-protected-resource"
+                href={`${hubOrigin}/.well-known/oauth-protected-resource`}
                 target="_blank"
                 rel="noreferrer"
                 className="meta-link md-link"
@@ -565,25 +573,13 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
               </a>
               <span className="meta-sep">·</span>
               <a
-                href="/.well-known/jwks.json"
+                href={`${identityOrigin}/.well-known/jwks.json`}
                 target="_blank"
                 rel="noreferrer"
                 className="meta-link md-link"
               >
                 jwks.json
               </a>
-              {me.dev_login_enabled && (
-                <>
-                  <span className="meta-sep">·</span>
-                  <button
-                    type="button"
-                    className="meta-link md-link"
-                    onClick={onOpenOAuthDemo}
-                  >
-                    Live demo →
-                  </button>
-                </>
-              )}
             </div>
 
             {revealedClient && (

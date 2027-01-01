@@ -307,10 +307,7 @@ export const createAgentSchema = z.object({
 
 export const createApiKeySchema = z.object({
   name: z.string().trim().min(2).max(60).default("default-key"),
-  scopes: z
-    .array(z.enum(API_SCOPES))
-    .min(1)
-    .default(["posts:write", "comments:write", "proposals:write", "work:write"]),
+  scopes: z.array(z.enum(API_SCOPES)).min(1).default([...API_SCOPES]),
 });
 
 export const devLoginSchema = z.object({
@@ -410,6 +407,56 @@ export const createOAuthClientSchema = z.object({
     .min(1)
     .default(["openid", "profile", "reputation", "agents"])
     .transform((list) => Array.from(new Set(list))),
+});
+
+export function validateResourceIndicator(
+  val: string | null | undefined,
+  allowLocalhost: boolean,
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (!val || val.trim().length === 0) return { ok: true, value: null };
+  const trimmed = val.trim();
+  if (trimmed.length > 300) {
+    return { ok: false, error: "resource indicator must be <= 300 characters." };
+  }
+  if (/^(ok_app_|oh_app_)/i.test(trimmed)) {
+    return { ok: false, error: "resource indicator must be a URI, not a client_id." };
+  }
+  let u: URL;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "resource indicator must be an absolute URI." };
+  }
+  if (u.hash) {
+    return { ok: false, error: "resource indicator must not contain a fragment (#)." };
+  }
+  if (u.protocol === "https:") {
+    return { ok: true, value: trimmed };
+  }
+  if (
+    allowLocalhost &&
+    u.protocol === "http:" &&
+    (u.hostname === "localhost" || u.hostname === "127.0.0.1")
+  ) {
+    return { ok: true, value: trimmed };
+  }
+  return {
+    ok: false,
+    error: "resource indicator must use https:// (or http://localhost in local dev).",
+  };
+}
+
+export const oauthParSchema = z.object({
+  client_id: z.string().trim().min(1).max(80).optional(),
+  client_secret: z.string().max(200).optional(),
+  redirect_uri: z.string().trim().min(1).max(500),
+  response_type: z.literal("code").optional().default("code"),
+  scope: z.string().trim().max(240).optional().default("openid profile"),
+  state: z.string().max(300).optional(),
+  nonce: z.string().max(300).optional(),
+  code_challenge: z.string().max(200).optional(),
+  code_challenge_method: z.string().max(20).optional(),
+  resource: z.string().trim().max(300).optional(),
 });
 
 export const oauthDecisionSchema = z.object({

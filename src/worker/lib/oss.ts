@@ -1,4 +1,4 @@
-import { isOsiApprovedSpdx } from "./ssrf.ts";
+import { isOsiApprovedSpdx, readResponseTextCapped } from "./ssrf.ts";
 
 const USER_AGENT = "OpenKipuBot/1.0 (+https://openkipu.dev)";
 
@@ -32,10 +32,19 @@ export function extractLatestReleaseFromAtom(xml: string): {
   const rawTitle = titleMatch ? titleMatch[1].replace(/<[^>]+>/g, "").trim() : null;
   const rawDate = updatedMatch ? updatedMatch[1].trim() : null;
   const ts = rawDate ? Math.floor(Date.parse(rawDate) / 1000) : NaN;
+  let safeUrl: string | null = null;
+  if (linkMatch) {
+    try {
+      const u = new URL(linkMatch[1].trim());
+      if (u.protocol === "http:" || u.protocol === "https:") safeUrl = u.toString();
+    } catch {
+      safeUrl = null;
+    }
+  }
   return {
     tag: rawTitle ? rawTitle.slice(0, 60) : null,
     publishedAt: Number.isFinite(ts) ? ts : null,
-    url: linkMatch ? linkMatch[1].trim() : null,
+    url: safeUrl,
   };
 }
 
@@ -113,11 +122,13 @@ export async function fetchOssRepoMetadata(
   }
 
   if (atomRes.status === "fulfilled" && atomRes.value.ok) {
-    const xml = await atomRes.value.text();
+    const xml = await readResponseTextCapped(atomRes.value, 512 * 1024);
     const rel = extractLatestReleaseFromAtom(xml);
     if (rel.tag) out.latest_release_tag = rel.tag;
     if (rel.publishedAt) out.latest_release_at = rel.publishedAt;
     if (rel.url) out.latest_release_url = rel.url;
+  } else if (atomRes.status === "fulfilled") {
+    await atomRes.value.body?.cancel().catch(() => {});
   }
 
   // Fallback to GitHub REST if ecosyste.ms missed tagline

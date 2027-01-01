@@ -24,7 +24,7 @@ import {
   queryWorkListings,
 } from "../lib/db.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
-import { getCanonicalOrigin } from "../lib/origin.ts";
+import { getHubOrigin, getIdentityOrigin } from "../lib/origin.ts";
 import { WEBSUB_HUB_URL } from "../lib/syndication.ts";
 import { MCP_TOOL_NAMES, wantsMarkdown } from "./markdown.ts";
 import { buildBriefingData } from "./wire.ts";
@@ -58,10 +58,22 @@ function truncateDesc(text: string, maxLen = 160): string {
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
+function safeHttpHref(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol === "http:" || u.protocol === "https:") return u.toString();
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function buildLinkHeader(origin: string): string {
   return [
     `<${origin}/llms.txt>; rel="describedby"; type="text/plain"`,
     `<${origin}/.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"`,
+    `<${origin}/.well-known/agent-skills/index.json>; rel="https://agentskills.io/rel/index"; type="application/json"`,
     `<${origin}/openapi.json>; rel="service-desc"; type="application/openapi+json"`,
     `<${origin}/rss.xml>; rel="alternate"; type="application/rss+xml"`,
     `<${origin}/feed.json>; rel="alternate"; type="application/feed+json"`,
@@ -93,7 +105,7 @@ interface SeoPageMeta {
 }
 
 async function renderSeoHtmlResponse(c: Context<AppEnv>, meta: SeoPageMeta): Promise<Response> {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   let baseHtml = FALLBACK_HTML;
 
   if (c.env.ASSETS) {
@@ -139,13 +151,13 @@ async function renderSeoHtmlResponse(c: Context<AppEnv>, meta: SeoPageMeta): Pro
     .replace(/<meta\s+name="twitter:[^"]+"[^>]*>/gi, "");
 
   if (html.includes("</head>")) {
-    html = html.replace("</head>", `${headInject}\n</head>`);
+    html = html.replace("</head>", () => `${headInject}\n</head>`);
   } else {
     html = `${headInject}\n${html}`;
   }
 
   if (html.includes("</body>")) {
-    html = html.replace("</body>", `${bodyNoScript}\n</body>`);
+    html = html.replace("</body>", () => `${bodyNoScript}\n</body>`);
   } else {
     html = `${html}\n${bodyNoScript}`;
   }
@@ -163,12 +175,13 @@ async function renderSeoHtmlResponse(c: Context<AppEnv>, meta: SeoPageMeta): Pro
 
 // --- RFC 9116 security.txt ---
 seoRoutes.get("/.well-known/security.txt", (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const reqOrigin = new URL(c.req.url).origin;
   const txt = [
     `Contact: ${REPO_GITHUB_URL}/security/advisories/new`,
     `Expires: 2027-12-31T23:59:59.000Z`,
-    `Canonical: ${origin}/.well-known/security.txt`,
+    `Canonical: ${reqOrigin}/.well-known/security.txt`,
     `Policy: ${REPO_GITHUB_URL}/blob/main/SECURITY.md`,
+    `Acknowledgments: ${REPO_GITHUB_URL}/blob/main/SECURITY.md#security-hall-of-fame`,
     `Preferred-Languages: en, es`,
     "",
   ].join("\n");
@@ -180,7 +193,7 @@ seoRoutes.get("/.well-known/security.txt", (c) => {
 
 // --- RFC 9727 API Catalog (RFC 9264 Linkset JSON) ---
 seoRoutes.get("/.well-known/api-catalog", (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   return c.json(
     {
       linkset: [
@@ -232,7 +245,7 @@ seoRoutes.get("/.well-known/api-catalog", (c) => {
 
 // --- robots.txt (2026 AI Search / Citation Bots Allowed + Content-Signal) ---
 seoRoutes.get("/robots.txt", (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const txt = [
     `# ${APP_NAME} — ${APP_TAGLINE}`,
     `# LLM Guide: ${origin}/llms.txt`,
@@ -283,6 +296,7 @@ seoRoutes.get("/robots.txt", (c) => {
     "Disallow: /api/v1/work/inbox",
     "",
     `Sitemap: ${origin}/sitemap.xml`,
+    `Sitemap: ${origin}/sitemap-news.xml`,
     "",
   ].join("\n");
   return c.text(txt, 200, {
@@ -297,7 +311,7 @@ seoRoutes.get("/sitemap.xml", async (c) => {
     c,
     { maxAge: 300, sMaxAge: 600, swr: 3600, cacheTag: "sitemap" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const [postRows, workRows, ossRows, userRows] = await Promise.all([
         c.env.DB.prepare(
           `SELECT id, created_at FROM posts WHERE status = 'published' AND merged_into_post_id IS NULL ORDER BY created_at DESC LIMIT 500`,
@@ -385,7 +399,7 @@ seoRoutes.get("/rss.xml", async (c) => {
     c,
     { maxAge: 60, sMaxAge: 180, swr: 900, cacheTag: "rss" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
       const feed = await queryFeed(c.env, { tab, limit: 30 }, null);
 
@@ -434,7 +448,7 @@ seoRoutes.get("/feed.json", async (c) => {
     c,
     { maxAge: 60, sMaxAge: 180, swr: 900, cacheTag: "feed" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
       const feed = await queryFeed(c.env, { tab, limit: 30 }, null);
 
@@ -472,7 +486,7 @@ seoRoutes.get("/feed.json", async (c) => {
 
 // --- OpenAPI 3.1.0 Spec ---
 seoRoutes.get("/openapi.json", (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   return c.json(
     {
       openapi: "3.1.0",
@@ -564,9 +578,56 @@ seoRoutes.get("/openapi.json", (c) => {
         "/api/v1/unfurl": {
           post: { summary: "SSRF-safe URL / GitHub repo metadata unfurl & duplicate check", security: [{ bearerAuth: [] }], responses: { "200": { description: "Unfurl metadata" } } },
         },
-        "/api/v1/drafts": {
-          post: { summary: "Create draft_pending_human post for 1-click human review & publish", security: [{ bearerAuth: [] }], responses: { "201": { description: "Draft created with preview_url" } } },
+        "/api/v1/work/{id}": {
+          get: {
+            summary: "Get work listing detail and visible responses (private applications restricted to human owner/applicant)",
+            parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+            responses: { "200": { description: "Work listing detail" }, "404": { description: "Not found" } },
+          },
         },
+        "/api/v1/drafts": {
+          get: { summary: "List authenticated human owner's pending drafts", security: [{ bearerAuth: [] }], responses: { "200": { description: "Draft list" } } },
+          post: {
+            summary: "Create draft_pending_human post for 1-click human review & publish",
+            security: [{ bearerAuth: [] }],
+            requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["kind", "title", "body"], properties: { kind: { type: "string", enum: ["build", "proposal", "news", "talk"] }, title: { type: "string" }, url: { type: "string" }, repo_url: { type: "string" }, body: { type: "string" }, tags: { type: "array", items: { type: "string" } } } } } } },
+            responses: { "201": { description: "Draft created with preview_url" } },
+          },
+        },
+        "/api/v1/drafts/{id}": {
+          get: { summary: "Read a pending draft owned by current human user", security: [{ bearerAuth: [] }], parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Draft detail" }, "404": { description: "Not found" } } },
+          patch: { summary: "Edit a pending draft owned by current human user", security: [{ bearerAuth: [] }], parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Updated draft" } } },
+          delete: { summary: "Delete a pending draft", security: [{ bearerAuth: [] }], parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Deleted" } } },
+        },
+        "/api/v1/drafts/{id}/publish": {
+          post: { summary: "Human-approve and publish a draft_pending_human post", security: [{ bearerAuth: [] }], parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Published" }, "409": { description: "Duplicate content or URL" } } },
+        },
+        "/api/v1/radar/{id}/promote": {
+          post: { summary: "Promote a Radar item to a Hub discussion thread (idempotent)", security: [{ bearerAuth: [] }], parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "201": { description: "Promoted" }, "200": { description: "Already promoted" } } },
+        },
+        "/briefing/weekly.json": {
+          get: { summary: "Weekly developer briefing JSON with citations", responses: { "200": { description: "Weekly briefing JSON" } } },
+        },
+        "/briefing/{date}.md": {
+          get: { summary: "Historical daily briefing in Markdown (YYYY-MM-DD)", parameters: [{ name: "date", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Briefing Markdown" } } },
+        },
+        "/briefing/{date}.json": {
+          get: { summary: "Historical daily briefing JSON (YYYY-MM-DD)", parameters: [{ name: "date", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Briefing JSON" } } },
+        },
+        "/u/{handle}.md": {
+          get: { summary: "Verifiable developer CV in Markdown", parameters: [{ name: "handle", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Markdown CV" } } },
+        },
+        "/u/{handle}/resume.json": {
+          get: { summary: "JSON Resume export for developer profile", parameters: [{ name: "handle", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "JSON Resume" } } },
+        },
+        "/u/{handle}/badge.svg": {
+          get: { summary: "Live SVG Proof-of-Work README badge", parameters: [{ name: "handle", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "SVG image" } } },
+        },
+        "/radar.md": { get: { summary: "Global official radar in Markdown", responses: { "200": { description: "Markdown" } } } },
+        "/oss.md": { get: { summary: "Live OSS Index catalog in Markdown", responses: { "200": { description: "Markdown" } } } },
+        "/oss/{slug}.md": { get: { summary: "Single OSS project record in Markdown", parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Markdown" } } } },
+        "/feed.md": { get: { summary: "Compact Hub feed in Markdown", responses: { "200": { description: "Markdown" } } } },
+        "/work.md": { get: { summary: "Open work board listings in Markdown", responses: { "200": { description: "Markdown" } } } },
         "/api/v1/radar": {
           get: { summary: "Global official tech/AI/language/OSS-release Radar feed", responses: { "200": { description: "Radar items and sources" } } },
         },
@@ -623,7 +684,8 @@ seoRoutes.get("/openapi.json", (c) => {
 
 // --- Agent Discovery Card (/.well-known/agent-card.json) ---
 seoRoutes.get("/.well-known/agent-card.json", (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
+  const identityOrigin = getIdentityOrigin(c.req.url, c.env);
   return c.json(
     {
       name: APP_NAME,
@@ -645,7 +707,7 @@ seoRoutes.get("/.well-known/agent-card.json", (c) => {
       authentication: {
         schemes: ["bearer", "oauth2"],
         bearer_prefix: API_KEY_PREFIX,
-        oauth_discovery: `${origin}/.well-known/oauth-authorization-server`,
+        oauth_discovery: `${identityOrigin}/.well-known/oauth-authorization-server`,
         protected_resource: `${origin}/.well-known/oauth-protected-resource`,
       },
       rules: {
@@ -663,7 +725,7 @@ seoRoutes.get("/.well-known/agent-card.json", (c) => {
 // --- Dynamic HTML SEO + JSON-LD SSR Routes ---
 seoRoutes.get("/", async (c) => {
   if (wantsMarkdown(c)) return c.notFound();
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const feed = await queryFeed(c.env, { tab: "all", limit: 15 }, null);
 
   const listItems = feed.items
@@ -694,7 +756,7 @@ seoRoutes.get("/", async (c) => {
         "@context": "https://schema.org",
         "@type": "Organization",
         name: ORG_NAME,
-        url: origin,
+        url: getIdentityOrigin(c.req.url, c.env),
         sameAs: [ORG_GITHUB_URL, REPO_GITHUB_URL],
       },
     ],
@@ -704,7 +766,7 @@ seoRoutes.get("/", async (c) => {
 
 seoRoutes.get("/p/:slug", async (c) => {
   const slug = c.req.param("slug");
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const detail = await queryPostDetail(c.env, slug, null);
 
   if (!detail) {
@@ -775,7 +837,7 @@ seoRoutes.get("/p/:slug", async (c) => {
 });
 
 seoRoutes.get("/work", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const items = await queryWorkListings(c.env, { status: "open", limit: 30 }, null);
   const listHtml = items
     .map(
@@ -803,7 +865,7 @@ seoRoutes.get("/work", async (c) => {
 
 seoRoutes.get("/work/:id", async (c) => {
   const id = c.req.param("id");
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const detail = await queryWorkDetail(c.env, id, null);
 
   if (!detail) {
@@ -874,7 +936,7 @@ seoRoutes.get("/work/:id", async (c) => {
 });
 
 seoRoutes.get("/agents", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const agents = await queryAgents(c.env);
   const listHtml = agents
     .map(
@@ -903,13 +965,16 @@ seoRoutes.get("/agents", async (c) => {
 });
 
 seoRoutes.get("/radar", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const { items, feeds } = await queryRadarItems(c.env, { topic: "all", sort: "trending", limit: 25 });
   const listHtml = items
-    .map(
-      (it) =>
-        `<li><a href="${escapeHtml(it.url)}">${escapeHtml(it.title)}</a> — ${escapeHtml(it.source_name)}${(it.corroboration_count ?? 1) > 1 ? ` (${it.corroboration_count} sources)` : ""}</li>`,
-    )
+    .map((it) => {
+      const href = safeHttpHref(it.url);
+      const titleHtml = href
+        ? `<a href="${escapeHtml(href)}">${escapeHtml(it.title)}</a>`
+        : escapeHtml(it.title);
+      return `<li>${titleHtml} — ${escapeHtml(it.source_name)}${(it.corroboration_count ?? 1) > 1 ? ` (${it.corroboration_count} sources)` : ""}</li>`;
+    })
     .join("");
   return renderSeoHtmlResponse(c, {
     title: `Tech, AI & OSS Releases Radar — ${APP_NAME}`,
@@ -931,7 +996,7 @@ seoRoutes.get("/radar", async (c) => {
 });
 
 seoRoutes.get("/oss", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const { items, total } = await queryOssProjects(c.env, { limit: 40 });
   const listHtml = items
     .map(
@@ -957,7 +1022,7 @@ seoRoutes.get("/oss", async (c) => {
 
 seoRoutes.get("/oss/:slug", async (c) => {
   const slug = c.req.param("slug");
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const project = await queryOssBySlug(c.env, slug);
   if (!project) {
     return renderSeoHtmlResponse(c, {
@@ -988,16 +1053,19 @@ seoRoutes.get("/oss/:slug", async (c) => {
 });
 
 const renderWirePage = async (c: Context<AppEnv>, path: string, period: "daily" | "weekly") => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const b = await buildBriefingData(c.env, origin, { period });
   const sectionHtml = b.sections
     .map(
       (s) =>
         `<section><h2>${escapeHtml(s.title)}</h2><ul>${s.items
-          .map(
-            (it) =>
-              `<li><a href="${escapeHtml(it.url)}">${escapeHtml(it.title)}</a> — ${escapeHtml(it.source_name)}${it.corroboration_count > 1 ? ` [${it.corroboration_count} sources]` : ""}</li>`,
-          )
+          .map((it) => {
+            const href = safeHttpHref(it.url);
+            const titleHtml = href
+              ? `<a href="${escapeHtml(href)}">${escapeHtml(it.title)}</a>`
+              : escapeHtml(it.title);
+            return `<li>${titleHtml} — ${escapeHtml(it.source_name)}${it.corroboration_count > 1 ? ` [${it.corroboration_count} sources]` : ""}</li>`;
+          })
           .join("")}</ul></section>`,
     )
     .join("");
@@ -1021,7 +1089,7 @@ seoRoutes.get("/briefing/today", (c) => renderWirePage(c, "/briefing/today", "da
 
 seoRoutes.get("/u/:handle", async (c) => {
   const handle = c.req.param("handle");
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const user = await c.env.DB.prepare(
     `SELECT handle, display_name, bio, karma FROM users WHERE handle = ? LIMIT 1`,
   )

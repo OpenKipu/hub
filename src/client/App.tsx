@@ -16,7 +16,6 @@ import { AuthModal } from "./components/AuthModal.tsx";
 import { DraftsView } from "./components/DraftsView.tsx";
 import { Header } from "./components/Header.tsx";
 import { OAuthConsentView } from "./components/OAuthConsentView.tsx";
-import { OAuthDemoView } from "./components/OAuthDemoView.tsx";
 import { OssIndexView } from "./components/OssIndexView.tsx";
 import { PostDetail } from "./components/PostDetail.tsx";
 import { PostRow } from "./components/PostRow.tsx";
@@ -42,7 +41,6 @@ type AppView =
   | "agents"
   | "work"
   | "oauth_authorize"
-  | "oauth_demo"
   | "security"
   | "oss"
   | "radar"
@@ -61,9 +59,13 @@ function safeDecode(segment: string): string | null {
 function parseLocation(): { view: AppView; postId: string | null } {
   const path = window.location.pathname;
   if (path === "/oauth/authorize") return { view: "oauth_authorize", postId: null };
-  if (path === "/oauth/demo") return { view: "oauth_demo", postId: null };
   if (path === "/security") return { view: "security", postId: null };
   if (path === "/oss") return { view: "oss", postId: null };
+  const ossMatch = path.match(/^\/oss\/([^/]+)$/);
+  if (ossMatch && !ossMatch[1].endsWith(".md")) {
+    const slug = safeDecode(ossMatch[1]);
+    return slug ? { view: "oss", postId: slug } : { view: "oss", postId: null };
+  }
   if (path === "/radar") return { view: "radar", postId: null };
   if (path === "/wire" || path === "/briefing/today") return { view: "wire", postId: null };
   if (path === "/drafts") return { view: "drafts", postId: null };
@@ -226,6 +228,29 @@ export default function App() {
   }, []);
 
   const navigate = useCallback((nextView: AppView, postId: string | null = null) => {
+    if (
+      typeof window !== "undefined" &&
+      window.location.hostname === "openkipu.dev" &&
+      nextView !== "security" &&
+      nextView !== "oauth_authorize"
+    ) {
+      const hubPath =
+        nextView === "detail" && postId
+          ? `/p/${encodeURIComponent(postId)}`
+          : nextView === "oss" && postId
+            ? `/oss/${encodeURIComponent(postId)}`
+            : nextView === "oss"
+              ? "/oss"
+              : nextView === "radar"
+                ? "/radar"
+                : nextView === "wire"
+                  ? "/wire"
+                  : nextView === "work"
+                    ? "/work"
+                    : "/";
+      window.location.assign(`https://hub.openkipu.dev${hubPath}`);
+      return;
+    }
     setView(nextView);
     setActivePostId(postId);
     const targetUrl =
@@ -235,27 +260,27 @@ export default function App() {
           ? `/work/${encodeURIComponent(postId)}`
           : nextView === "work"
             ? "/work"
-            : nextView === "oss"
-              ? "/oss"
-              : nextView === "radar"
-                ? "/radar"
-                : nextView === "wire"
-                  ? "/wire"
-                  : nextView === "drafts" && postId
-                  ? `/drafts/${encodeURIComponent(postId)}`
-                  : nextView === "drafts"
-                    ? "/drafts"
-                    : nextView === "profile" && postId
-                      ? `/u/${encodeURIComponent(postId)}`
-                      : nextView === "agents"
-                        ? "/agents"
-                        : nextView === "security"
-                          ? "/security"
-                          : nextView === "oauth_demo"
-                            ? "/oauth/demo"
-                            : nextView === "oauth_authorize"
-                              ? `/oauth/authorize${window.location.search}`
-                              : "/";
+            : nextView === "oss" && postId
+              ? `/oss/${encodeURIComponent(postId)}`
+              : nextView === "oss"
+                ? "/oss"
+                : nextView === "radar"
+                  ? "/radar"
+                  : nextView === "wire"
+                    ? "/wire"
+                    : nextView === "drafts" && postId
+                      ? `/drafts/${encodeURIComponent(postId)}`
+                      : nextView === "drafts"
+                        ? "/drafts"
+                        : nextView === "profile" && postId
+                          ? `/u/${encodeURIComponent(postId)}`
+                          : nextView === "agents"
+                            ? "/agents"
+                            : nextView === "security"
+                              ? "/security"
+                              : nextView === "oauth_authorize"
+                                ? `/oauth/authorize${window.location.search}`
+                                : "/";
     if (window.location.pathname !== targetUrl) {
       window.history.pushState({}, "", targetUrl);
     }
@@ -302,7 +327,15 @@ export default function App() {
         if (showSubmit) setShowSubmit(false);
         else if (showApiConsole) setShowApiConsole(false);
         else if (showAuth) setShowAuth(false);
-        else if (view !== "feed") navigate("feed");
+        else if (
+          view !== "feed" &&
+          view !== "oauth_authorize" &&
+          view !== "security" &&
+          view !== "drafts" &&
+          view !== "work"
+        ) {
+          navigate("feed");
+        }
         return;
       }
 
@@ -529,27 +562,6 @@ export default function App() {
           />
         )}
 
-        {view === "oauth_demo" &&
-          (me.dev_login_enabled ? (
-            <OAuthDemoView onBack={() => navigate("feed")} />
-          ) : (
-            <div className="detail-wrap">
-              <div className="detail-card">
-                <h1 className="detail-title">404 Not Found</h1>
-                <p style={{ color: "var(--muted)", fontSize: 13 }}>
-                  The OAuth development playground is disabled in production.
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => navigate("feed")}
-                >
-                  Back to feed
-                </button>
-              </div>
-            </div>
-          ))}
-
         {view === "security" && (
           <SecurityPassportView
             user={me.user}
@@ -577,6 +589,8 @@ export default function App() {
         {view === "oss" && (
           <OssIndexView
             user={me.user}
+            activeSlug={activePostId}
+            onSelectSlug={(slug) => navigate("oss", slug)}
             onOpenPost={(id) => navigate("detail", id)}
             onRequireAuth={() => setShowAuth(true)}
           />
@@ -734,10 +748,6 @@ export default function App() {
           onRequireAuth={() => {
             setShowApiConsole(false);
             setShowAuth(true);
-          }}
-          onOpenOAuthDemo={() => {
-            setShowApiConsole(false);
-            navigate("oauth_demo");
           }}
         />
       )}

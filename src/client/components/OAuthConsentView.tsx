@@ -143,6 +143,19 @@ export function OAuthConsentView({
             <h1 className="detail-title" style={{ marginTop: 4 }}>
               Authorize {info.client.name}
             </h1>
+            {info.client_trust === "first_party" ? (
+              <div className="success-banner" style={{ marginTop: 8, padding: "6px 10px", fontSize: 12 }}>
+                ✓ Verified First-Party OpenKipu App
+              </div>
+            ) : info.client_trust === "unverified_dcr" ? (
+              <div className="error-banner" style={{ marginTop: 8, padding: "8px 10px", fontSize: 12 }}>
+                ⚠ Unverified dynamically registered app (RFC 7591). Verify the redirect domain below carefully before approving.
+              </div>
+            ) : (
+              <div className="post-meta-line" style={{ marginTop: 6 }}>
+                <span className="kind-tag">Community Developer App</span>
+              </div>
+            )}
             {info.client.description && (
               <p style={{ color: "var(--text-dim)", fontSize: 13, margin: "6px 0" }}>
                 {info.client.description}
@@ -169,7 +182,11 @@ export function OAuthConsentView({
                 </div>
               )}
               <div>
-                <strong>Redirect:</strong> <code>{info.redirect_uri}</code>
+                <strong>Redirect Origin:</strong>{" "}
+                <code>{safeHttpUrl(info.redirect_uri) ? new URL(info.redirect_uri).origin : info.redirect_uri}</code>
+              </div>
+              <div>
+                <strong>Redirect URI:</strong> <code>{info.redirect_uri}</code>
               </div>
               {info.resource && (
                 <div>

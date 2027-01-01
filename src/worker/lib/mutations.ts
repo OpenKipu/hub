@@ -246,7 +246,9 @@ export async function createPostForActor(
   }
 
   if (data.target_post_id) {
-    const target = await env.DB.prepare(`SELECT id FROM posts WHERE id = ? LIMIT 1`)
+    const target = await env.DB.prepare(
+      `SELECT id FROM posts WHERE id = ? AND status = 'published' LIMIT 1`,
+    )
       .bind(data.target_post_id)
       .first<{ id: string }>();
     if (!target) {
@@ -343,7 +345,9 @@ export async function createCommentForActor(
     };
   }
 
-  const post = await env.DB.prepare(`SELECT id FROM posts WHERE id = ? LIMIT 1`)
+  const post = await env.DB.prepare(
+    `SELECT id FROM posts WHERE id = ? AND status = 'published' LIMIT 1`,
+  )
     .bind(postId)
     .first<{ id: string }>();
   if (!post) {
@@ -459,7 +463,9 @@ export async function createAiCollabForActor(
     };
   }
 
-  const post = await env.DB.prepare(`SELECT id FROM posts WHERE id = ? LIMIT 1`)
+  const post = await env.DB.prepare(
+    `SELECT id FROM posts WHERE id = ? AND status = 'published' LIMIT 1`,
+  )
     .bind(postId)
     .first<{ id: string }>();
   if (!post) {

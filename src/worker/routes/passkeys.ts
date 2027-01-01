@@ -24,7 +24,12 @@ import {
   passkeyRegisterOptionsSchema,
   passkeyRenameSchema,
 } from "../../shared/validation.ts";
-import { parseJsonArray, requireHuman, type AppEnv } from "../lib/auth.ts";
+import {
+  isSessionFresh,
+  parseJsonArray,
+  requireHumanSession,
+  type AppEnv,
+} from "../lib/auth.ts";
 import {
   base64UrlToUint8Array,
   hashPassword,
@@ -70,7 +75,28 @@ passkeyRoutes.post("/auth/passkey/register/options", async (c) => {
     transports?: AuthenticatorTransport[];
   }> = [];
 
-  if (actor && actor.actor_type === "human") {
+  if (actor) {
+    if (actor.actor_type !== "human" || actor.auth_method !== "session" || !actor.session_id) {
+      return c.json(
+        { error: "Interactive browser session required to attach a passkey." },
+        403,
+      );
+    }
+    const [pkCnt, userRow] = await Promise.all([
+      c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM passkeys WHERE user_id = ?`)
+        .bind(actor.user_id)
+        .first<{ cnt: number }>(),
+      c.env.DB.prepare(`SELECT password_hash FROM users WHERE id = ? LIMIT 1`)
+        .bind(actor.user_id)
+        .first<{ password_hash: string | null }>(),
+    ]);
+    const hasExistingAuth = (pkCnt?.cnt ?? 0) > 0 || Boolean(userRow?.password_hash);
+    if (hasExistingAuth && !(await isSessionFresh(c.env, actor.session_id, 900))) {
+      return c.json(
+        { error: "Please sign in again recently (within 15 minutes) to attach a passkey." },
+        403,
+      );
+    }
     targetUserId = actor.user_id;
     userName = actor.user_handle;
     userDisplayName = actor.user_display_name;
@@ -192,9 +218,14 @@ passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
   // the current authenticated session MUST match that exact user.
   if (ch.user_id) {
     const actor = c.get("actor");
-    if (!actor || actor.actor_type !== "human" || actor.user_id !== ch.user_id) {
+    if (
+      !actor ||
+      actor.actor_type !== "human" ||
+      actor.auth_method !== "session" ||
+      actor.user_id !== ch.user_id
+    ) {
       return c.json(
-        { error: "Forbidden: authenticated session must match the passkey owner." },
+        { error: "Forbidden: authenticated browser session must match the passkey owner." },
         403,
       );
     }
@@ -226,6 +257,7 @@ passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
   const keyName = sanitizeText(body.name ?? "Passkey").slice(0, 60) || "Passkey";
 
   let user: UserProfile | null = null;
+  let newUserInsert: D1PreparedStatement | null = null;
   if (ch.user_id) {
     user = await c.env.DB.prepare(
       `SELECT id, handle, display_name, github_login, bio, karma, created_at
@@ -245,12 +277,10 @@ passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
     }
     const uid = randomId("usr", 5);
     const displayName = ch.display_name ?? handle;
-    await c.env.DB.prepare(
+    newUserInsert = c.env.DB.prepare(
       `INSERT INTO users (id, handle, display_name, bio, karma, created_at)
        VALUES (?, ?, ?, '', 1, ?)`,
-    )
-      .bind(uid, handle, displayName, nowSec)
-      .run();
+    ).bind(uid, handle, displayName, nowSec);
     user = {
       id: uid,
       handle,
@@ -269,25 +299,29 @@ passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
   const publicKeyB64 = uint8ArrayToBase64Url(cred.publicKey);
   const transportsJson = JSON.stringify(cred.transports ?? []);
 
-  await c.env.DB.prepare(
+  const passkeyInsert = c.env.DB.prepare(
     `INSERT INTO passkeys (
        credential_id, user_id, public_key, counter, device_type, backed_up,
        transports, name, last_used_at, created_at
      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      cred.id,
-      user.id,
-      publicKeyB64,
-      cred.counter,
-      info.credentialDeviceType,
-      info.credentialBackedUp ? 1 : 0,
-      transportsJson,
-      keyName,
-      nowSec,
-      nowSec,
-    )
-    .run();
+  ).bind(
+    cred.id,
+    user.id,
+    publicKeyB64,
+    cred.counter,
+    info.credentialDeviceType,
+    info.credentialBackedUp ? 1 : 0,
+    transportsJson,
+    keyName,
+    nowSec,
+    nowSec,
+  );
+
+  if (newUserInsert) {
+    await c.env.DB.batch([newUserInsert, passkeyInsert]);
+  } else {
+    await passkeyInsert.run();
+  }
 
   const amr = info.userVerified ? ["hwk", "uv"] : ["hwk"];
   const acr = info.userVerified
@@ -492,7 +526,7 @@ passkeyRoutes.post("/auth/passkey/login/verify", async (c) => {
 
 // --- Security Passport APIs ---
 passkeyRoutes.get("/api/v1/security/overview", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -600,7 +634,7 @@ passkeyRoutes.get("/api/v1/security/overview", async (c) => {
 });
 
 passkeyRoutes.patch("/api/v1/security/passkeys/:id", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const id = c.req.param("id");
@@ -623,7 +657,7 @@ passkeyRoutes.patch("/api/v1/security/passkeys/:id", async (c) => {
 });
 
 passkeyRoutes.delete("/api/v1/security/passkeys/:id", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const id = c.req.param("id");
@@ -637,6 +671,32 @@ passkeyRoutes.delete("/api/v1/security/passkeys/:id", async (c) => {
     return c.json({ error: "Passkey not found" }, 404);
   }
 
+  const [countRow, userRow] = await Promise.all([
+    c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM passkeys WHERE user_id = ?`)
+      .bind(auth.user_id)
+      .first<{ cnt: number }>(),
+    c.env.DB.prepare(`SELECT password_hash, github_id FROM users WHERE id = ? LIMIT 1`)
+      .bind(auth.user_id)
+      .first<{ password_hash: string | null; github_id: string | null }>(),
+  ]);
+
+  if ((countRow?.cnt ?? 0) <= 1 && !userRow?.password_hash && !userRow?.github_id) {
+    return c.json(
+      {
+        error:
+          "Cannot remove your last passkey without a backup password or linked GitHub account.",
+      },
+      400,
+    );
+  }
+
+  if (!(await isSessionFresh(c.env, auth.session_id, 900))) {
+    return c.json(
+      { error: "Please sign in again recently (within 15 minutes) to remove a passkey." },
+      403,
+    );
+  }
+
   await c.env.DB.prepare(
     `DELETE FROM passkeys WHERE credential_id = ? AND user_id = ?`,
   )
@@ -648,7 +708,7 @@ passkeyRoutes.delete("/api/v1/security/passkeys/:id", async (c) => {
 });
 
 passkeyRoutes.delete("/api/v1/security/sessions/:id", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const id = c.req.param("id");
@@ -667,7 +727,7 @@ passkeyRoutes.delete("/api/v1/security/sessions/:id", async (c) => {
 });
 
 passkeyRoutes.delete("/api/v1/security/grants/:clientId", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const clientId = c.req.param("clientId");
@@ -693,7 +753,7 @@ passkeyRoutes.delete("/api/v1/security/grants/:clientId", async (c) => {
 
 // Set or update backup password
 passkeyRoutes.post("/api/v1/security/password", async (c) => {
-  const auth = requireHuman(c);
+  const auth = requireHumanSession(c);
   if (auth instanceof Response) return auth;
 
   const limited = await enforceRateLimit(c, "security_pw", 10, 600, auth.user_id);
@@ -719,14 +779,9 @@ passkeyRoutes.post("/api/v1/security/password", async (c) => {
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  if (!row?.password_hash && auth.session_id) {
-    // Setting a backup password for the first time requires a recent session (<= 15m)
-    const ses = await c.env.DB.prepare(
-      `SELECT created_at FROM user_sessions WHERE id = ? LIMIT 1`,
-    )
-      .bind(auth.session_id)
-      .first<{ created_at: number }>();
-    if (!ses || nowSec - ses.created_at > 900) {
+  if (!row?.password_hash) {
+    // Setting a backup password for the first time requires a recent browser session (<= 15m)
+    if (!(await isSessionFresh(c.env, auth.session_id, 900))) {
       return c.json(
         { error: "Please sign in again recently before setting a backup password." },
         403,

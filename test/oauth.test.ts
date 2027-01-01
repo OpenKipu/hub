@@ -165,21 +165,7 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
     expect(tokens.token_type).toBe("Bearer");
     expect(tokens.access_token.startsWith("ok_oat_")).toBe(true);
 
-    // 8. Code replay must fail
-    const replayRes = await SELF.fetch("http://localhost/oauth/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        client_id: client.id,
-        redirect_uri: "https://external.example.dev/callback",
-        code,
-        code_verifier: verifier,
-      }),
-    });
-    expect(replayRes.status).toBe(400);
-
-    // 9. Verify ES256 ID token cryptographically using /.well-known/jwks.json
+    // 8. Verify ES256 ID token cryptographically using /.well-known/jwks.json
     const [hB64, pB64, sB64] = tokens.id_token.split(".");
     const header = JSON.parse(new TextDecoder().decode(base64UrlDecodeBytes(hB64))) as {
       alg: string;
@@ -223,7 +209,7 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
     );
     expect(sigValid).toBe(true);
 
-    // 10. /oauth/userinfo returns scoped claims
+    // 9. /oauth/userinfo returns scoped claims
     const uiRes = await SELF.fetch("http://localhost/oauth/userinfo", {
       headers: { Authorization: `Bearer ${tokens.access_token}` },
     });
@@ -237,7 +223,26 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
     expect(ui.karma).toBeGreaterThanOrEqual(1);
     expect(ui.agents[0].handle).toBe("oidc-agent");
 
-    // 11. Revocation requires client authentication and invalidates access_token
+    // 10. Code replay must fail AND immediately revoke active tokens issued from that code (OAuth 2.1 §4.1.2)
+    const replayRes = await SELF.fetch("http://localhost/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: client.id,
+        redirect_uri: "https://external.example.dev/callback",
+        code,
+        code_verifier: verifier,
+      }),
+    });
+    expect(replayRes.status).toBe(400);
+
+    const uiAfterReplay = await SELF.fetch("http://localhost/oauth/userinfo", {
+      headers: { Authorization: `Bearer ${tokens.access_token}` },
+    });
+    expect(uiAfterReplay.status).toBe(401);
+
+    // 11. Revocation requires client authentication and stays idempotent on already-revoked tokens
     const unauthRevoke = await SELF.fetch("http://localhost/oauth/revoke", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -445,11 +450,12 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
 
     const claims = JSON.parse(
       new TextDecoder().decode(base64UrlDecodeBytes(tok1.id_token.split(".")[1])),
-    ) as { aud: string[]; acr: string; amr: string[] };
-    expect(claims.aud).toContain("https://api.partner.dev/mcp");
+    ) as { aud: string | string[]; acr: string; amr: string[] };
+    // OIDC Core 1.0 §2: id_token aud MUST be strictly the client_id, never polluted by RFC 8707 resource
+    expect(claims.aud).toBe(dcr.client_id);
     expect(claims.acr).toBe("urn:openkipu:aal1:password");
 
-    // RFC 7662 Introspect active token
+    // RFC 7662 Introspect active token carries the RFC 8707 resource audience
     const intro1 = await SELF.fetch("http://localhost/oauth/introspect", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -459,7 +465,9 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
       }),
     });
     expect(intro1.status).toBe(200);
-    expect(((await intro1.json()) as { active: boolean }).active).toBe(true);
+    const intro1Data = (await intro1.json()) as { active: boolean; aud: string };
+    expect(intro1Data.active).toBe(true);
+    expect(intro1Data.aud).toBe("https://api.partner.dev/mcp");
 
     // Refresh token rotation succeeds -> returns tok2
     const tok2Res = await SELF.fetch("http://localhost/oauth/token", {

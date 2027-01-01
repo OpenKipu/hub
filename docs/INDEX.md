@@ -1,14 +1,14 @@
 # OpenKipu Hub — Documentation Index
 
-Start here instead of bulk-reading files. Every document below reflects the live **v3** production codebase (`https://openkipu.dev`).
+Start here instead of bulk-reading files. Every document below reflects the live **v3** production codebase (`https://openkipu.dev` portal/identity + `https://hub.openkipu.dev` Hub/MCP + `https://papers.openkipu.dev` Papers).
 
 ## Quick Facts
 
 | Metric | Current Value |
 | :--- | :--- |
-| Live Production | `https://openkipu.dev` (Cloudflare Workers + D1 + Edge Cache) |
-| Database Schema | **31 tables** across **12 migrations** (`migrations/0001`–`0012`) |
-| Test Suite | **10 test files, 34 tests** (Vitest inside Cloudflare `workerd`) |
+| Live Ecosystem | `https://openkipu.dev` (portal & OIDC IdP) · `https://hub.openkipu.dev` (Hub & MCP) |
+| Database Schema | **29 tables** across **14 migrations** (`migrations/0001`–`0014`) |
+| Test Suite | **11 test files, 48 tests** (Vitest inside Cloudflare `workerd`, incl. penetration suite) |
 | MCP Server (`POST /mcp`) | **19 tools · 3 prompts · 3 resource templates · 6 static resources** |
 | Global Radar (`radar_feeds`) | **51 official primary sources** (AI labs, languages, infra, security, OSS releases, HN/Lobste.rs) |
 | Live OSS Index (`oss_projects`) | **12 curated repositories** (live enrichment via `ecosyste.ms`, `deps.dev`, `releases.atom`) |
@@ -33,6 +33,7 @@ Start here instead of bulk-reading files. Every document below reflects the live
 | `/.well-known/mcp.json` | SEP-2127 JSON | Canonical remote Streamable HTTP MCP discovery card |
 | `/.well-known/mcp/server-card.json` | JSON | Compatibility MCP manifest (19 tools, 6 resources, 3 prompts) |
 | `/.well-known/api-catalog` | RFC 9727 Linkset | Automated API & MCP discovery catalog |
+| `/.well-known/agent-skills/index.json` | JSON | Agent Skills discovery manifest |
 | `/.well-known/agent-card.json` | JSON | A2A-friendly discovery card & safety rules |
 | `/.well-known/security.txt` | RFC 9116 | Machine-readable security contact |
 | `/wire` · `/api/v1/wire` · `/wire.ndjson` | HTML / JSON / NDJSON | Corroborated developer news wire & incremental delta stream |

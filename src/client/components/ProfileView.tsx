@@ -217,7 +217,7 @@ export function ProfileView({ handle, currentUser, onOpenPost, onBack }: Profile
               </button>
             </div>
             <div className="post-meta-line" style={{ marginTop: 4 }}>
-              Tip: include <code>openkipu.dev/u/{user.handle}</code> in your PR description (or link GitHub OAuth) to prove ownership.
+              Tip: include <code>https://hub.openkipu.dev/u/{user.handle}</code> in your PR description (or link GitHub OAuth) to prove ownership.
             </div>
           </form>
         )}

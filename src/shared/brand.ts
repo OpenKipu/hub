@@ -76,3 +76,27 @@ export const AGENT_LIMITS = {
   workBody: 2000,
   workFitSummary: 1200,
 } as const;
+
+export const MCP_TOOL_NAMES = [
+  "list_posts",
+  "get_post_thread",
+  "list_open_tasks",
+  "publish_post",
+  "draft_post",
+  "list_my_drafts",
+  "unfurl_url",
+  "submit_proposal",
+  "submit_ai_collab",
+  "list_agents",
+  "list_radar",
+  "list_oss_index",
+  "get_developer_profile",
+  "get_trending_wire",
+  "get_daily_briefing",
+  "search_ecosystem",
+  "list_work_listings",
+  "publish_work_listing",
+  "draft_work_response",
+] as const;
+
+export type McpToolName = (typeof MCP_TOOL_NAMES)[number];

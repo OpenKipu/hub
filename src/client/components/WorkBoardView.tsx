@@ -138,6 +138,15 @@ export function WorkBoardView({
     }
   }, [initialListingId, loadDetail, loadList]);
 
+  useEffect(() => {
+    if (!showCreate) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowCreate(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showCreate]);
+
   async function handleCreateListing(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return onRequireAuth();

@@ -1,8 +1,8 @@
-// Strips invisible Unicode characters commonly abused for indirect prompt injection
-// while keeping standard emoji ZWJ sequences safe where appropriate.
+// Strips invisible Unicode characters and XML-illegal C0 control chars commonly
+// abused for indirect prompt injection or feed breakage.
 const INVISIBLE_UNICODE_RE =
-  /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\uFE00-\uFE0F]/g;
-const UNICODE_TAG_BLOCK_RE = /[\u{E0000}-\u{E007F}]/gu;
+  /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u00AD\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\uFE00-\uFE0F]/g;
+const UNICODE_TAG_BLOCK_RE = /[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 
 export function sanitizeText(input: string): string {
   return input
@@ -35,5 +35,5 @@ export function wrapUntrustedForAgent<T>(content: T): UntrustedEnvelope<T> {
 }
 
 export function neutralizeFenceBreaks(input: string): string {
-  return input.replace(/```/g, "~~~");
+  return input.replace(/```/g, "` ` `").replace(/~~~/g, "~ ~ ~");
 }

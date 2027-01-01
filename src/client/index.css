@@ -916,6 +916,12 @@ button {
 
 /* Mobile: strict 2-row header (~84px) + bigger tap targets */
 @media (max-width: 720px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
   .topbar {
     flex-direction: column;
     align-items: stretch;

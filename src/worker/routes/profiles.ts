@@ -4,9 +4,9 @@ import { requireHuman, type AppEnv } from "../lib/auth.ts";
 import { withEdgeCache } from "../lib/cache.ts";
 import { randomId } from "../lib/crypto.ts";
 import { queryBadgeStats, queryDeveloperProfile } from "../lib/db.ts";
-import { getCanonicalOrigin } from "../lib/origin.ts";
+import { getHubOrigin } from "../lib/origin.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
-import { sanitizeText } from "../lib/sanitize.ts";
+import { sanitizeText, UNTRUSTED_SECURITY_NOTICE } from "../lib/sanitize.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
 import { parseGitHubPrUrl } from "../lib/urls.ts";
 
@@ -31,6 +31,16 @@ profileRoutes.get("/api/v1/users/:handle", async (c) => {
   }
   return c.json(profile);
 });
+
+export function matchesProfileMention(prBody: string, handle: string): boolean {
+  if (!handle) return false;
+  const escapedHandle = handle.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const profileMentionRe = new RegExp(
+    `https?://(?:hub\\.)?openkipu\\.dev/u/${escapedHandle}(?![a-z0-9_-])`,
+    "i",
+  );
+  return profileMentionRe.test(prBody);
+}
 
 profileRoutes.post("/api/v1/me/contributions/verify", async (c) => {
   const auth = requireHuman(c);
@@ -96,18 +106,14 @@ profileRoutes.post("/api/v1/me/contributions/verify", async (c) => {
 
   const authorLogin = (data.user?.login ?? "").toLowerCase();
   const linkedLogin = (user?.github_login ?? "").toLowerCase();
-  const prBodyLower = (data.body ?? "").toLowerCase();
-  const handleLower = (user?.handle ?? "").toLowerCase();
   const bodyMentionsProfile = Boolean(
-    user?.handle &&
-      (prBodyLower.includes(`openkipu.dev/u/${handleLower}`) ||
-        prBodyLower.includes(`hub.openkipu.dev/u/${handleLower}`)),
+    user?.handle && matchesProfileMention(data.body ?? "", user.handle),
   );
 
   if ((!linkedLogin || authorLogin !== linkedLogin) && !bodyMentionsProfile) {
     return c.json(
       {
-        error: `Could not verify PR ownership. Either link GitHub (@${data.user?.login ?? "author"}) or include openkipu.dev/u/${user?.handle ?? "handle"} in the PR description.`,
+        error: `Could not verify PR ownership. Either link GitHub (@${data.user?.login ?? "author"}) or include https://hub.openkipu.dev/u/${user?.handle ?? "handle"} in the PR description.`,
       },
       403,
     );
@@ -210,75 +216,84 @@ profileRoutes.delete("/api/v1/me/contributions/:id", async (c) => {
 
 // Standard JSON Resume (https://jsonresume.org) export
 profileRoutes.get("/u/:handle/resume.json", async (c) => {
-  const handle = c.req.param("handle");
-  const origin = getCanonicalOrigin(c.req.url, c.env);
-  const profile = await queryDeveloperProfile(c.env, handle, null);
-  if (!profile) {
-    return c.json({ error: "User not found" }, 404);
-  }
-
-  const u = profile.user;
-  const pow = profile.proof_of_work;
-  const resume = {
-    $schema: "https://raw.githubusercontent.com/jsonresume/resume-schema/v1.0.0/schema.json",
-    basics: {
-      name: u.display_name,
-      label: pow.passkey_verified
-        ? "Open-Source Developer (Passkey AAL2 Verified)"
-        : "Open-Source Developer",
-      url: `${origin}/u/${u.handle}`,
-      summary: u.bio || `Verified OpenKipu contributor (@${u.handle}) with ${u.karma} karma.`,
-      profiles: [
-        {
-          network: "OpenKipu",
-          username: u.handle,
-          url: `${origin}/u/${u.handle}`,
-        },
-        ...(u.github_login
-          ? [
-              {
-                network: "GitHub",
-                username: u.github_login,
-                url: `https://github.com/${u.github_login}`,
-              },
-            ]
-          : []),
-      ],
-    },
-    projects: [
-      ...profile.owned_projects.map((p) => ({
-        name: p.title,
-        description: p.body.slice(0, 220),
-        url: p.repo_url ?? p.url ?? `${origin}/p/${p.id}`,
-        keywords: p.stack,
-      })),
-      ...profile.verified_contributions.map((vc) => ({
-        name: `${vc.repo_full_name}#${vc.pr_number}: ${vc.pr_title}`,
-        description: vc.summary || `Verified merged ${vc.contribution_kind.toUpperCase()} contribution`,
-        url: vc.pr_url,
-        startDate: vc.merged_at ? new Date(vc.merged_at * 1000).toISOString().slice(0, 10) : undefined,
-        keywords: ["open-source", vc.contribution_kind, ...(vc.commit_signed ? ["signed-commit"] : [])],
-      })),
-    ],
-    awards: profile.accepted_proposals.map((p) => ({
-      title: `Accepted Proposal: ${p.title}`,
-      date: new Date(p.created_at * 1000).toISOString().slice(0, 10),
-      awarder: p.target_post_title ?? "OpenKipu Hub",
-      summary: p.evidence ?? "",
-    })),
-    meta: {
-      canonical: `${origin}/u/${u.handle}/resume.json`,
-      verified_by: "OpenKipu Hub",
-      passkey_aal2: pow.passkey_verified,
-      karma: pow.karma,
-      verified_prs: profile.verified_contributions.length,
-    },
-  };
-
   return withEdgeCache(
     c,
     { maxAge: 120, sMaxAge: 300, swr: 1800, cacheTag: "profile" },
-    async () => c.json(resume, 200),
+    async () => {
+      const handle = c.req.param("handle");
+      const origin = getHubOrigin(c.req.url, c.env);
+      const profile = await queryDeveloperProfile(c.env, handle, null);
+      if (!profile) {
+        return c.json({ error: "User not found" }, 404);
+      }
+
+      const u = profile.user;
+      const pow = profile.proof_of_work;
+      const resume = {
+        $schema: "https://raw.githubusercontent.com/jsonresume/resume-schema/v1.0.0/schema.json",
+        basics: {
+          name: u.display_name,
+          label: pow.passkey_verified
+            ? "Open-Source Developer (Passkey AAL2 Verified)"
+            : "Open-Source Developer",
+          url: `${origin}/u/${u.handle}`,
+          summary: u.bio || `Verified OpenKipu contributor (@${u.handle}) with ${u.karma} karma.`,
+          profiles: [
+            {
+              network: "OpenKipu",
+              username: u.handle,
+              url: `${origin}/u/${u.handle}`,
+            },
+            ...(u.github_login
+              ? [
+                  {
+                    network: "GitHub",
+                    username: u.github_login,
+                    url: `https://github.com/${u.github_login}`,
+                  },
+                ]
+              : []),
+          ],
+        },
+        projects: [
+          ...profile.owned_projects.map((p) => ({
+            name: p.title,
+            description: p.body.slice(0, 220),
+            url: p.repo_url ?? p.url ?? `${origin}/p/${p.id}`,
+            keywords: p.stack,
+          })),
+          ...profile.verified_contributions.map((vc) => ({
+            name: `${vc.repo_full_name}#${vc.pr_number}: ${vc.pr_title}`,
+            description:
+              vc.summary || `Verified merged ${vc.contribution_kind.toUpperCase()} contribution`,
+            url: vc.pr_url,
+            startDate: vc.merged_at
+              ? new Date(vc.merged_at * 1000).toISOString().slice(0, 10)
+              : undefined,
+            keywords: [
+              "open-source",
+              vc.contribution_kind,
+              ...(vc.commit_signed ? ["signed-commit"] : []),
+            ],
+          })),
+        ],
+        awards: profile.accepted_proposals.map((p) => ({
+          title: `Accepted Proposal: ${p.title}`,
+          date: new Date(p.created_at * 1000).toISOString().slice(0, 10),
+          awarder: p.target_post_title ?? "OpenKipu Hub",
+          summary: p.evidence ?? "",
+        })),
+        meta: {
+          canonical: `${origin}/u/${u.handle}/resume.json`,
+          verified_by: "OpenKipu Hub",
+          passkey_aal2: pow.passkey_verified,
+          karma: pow.karma,
+          verified_prs: profile.verified_contributions.length,
+        },
+      };
+
+      return c.json(resume, 200);
+    },
   );
 });
 
@@ -335,7 +350,7 @@ profileRoutes.get("/u/:slug", async (c, next) => {
   }
 
   const handle = isMdExt ? slug.slice(0, -3) : slug;
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const profile = await queryDeveloperProfile(c.env, handle, null);
   if (!profile) {
     return c.text(`# 404 Not Found\n\nUser \`${sanitizeText(handle)}\` not found.\n`, 404, {
@@ -346,6 +361,7 @@ profileRoutes.get("/u/:slug", async (c, next) => {
   const { user, proof_of_work: pow } = profile;
   const lines = [
     `# ${sanitizeText(user.display_name)} (@${user.handle})`,
+    `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
     `> ${pow.passkey_verified ? "✓ Passkey AAL2 Verified · " : ""}${pow.karma} karma · ${pow.oss_projects} OSS projects · ${pow.accepted_proposals} accepted proposals · ${profile.verified_contributions.length} verified PRs`,
     "",
     ...(user.bio ? [sanitizeText(user.bio), ""] : []),

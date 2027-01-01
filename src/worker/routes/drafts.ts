@@ -16,13 +16,14 @@ import {
 import { queryPostDetail, queryUserDrafts } from "../lib/db.ts";
 import { syncExternalDiscussionsForPost } from "../lib/feeds.ts";
 import { createPostForActor } from "../lib/mutations.ts";
-import { isLocalHostUrl, getCanonicalOrigin } from "../lib/origin.ts";
+import { isLocalHostUrl, getHubOrigin } from "../lib/origin.ts";
 import { notifyIndexNow, notifyWebSubHub } from "../lib/syndication.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { sanitizeOptionalText, sanitizeText } from "../lib/sanitize.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
-import { unfurlPublicUrl } from "../lib/ssrf.ts";
+import { readResponseTextCapped, unfurlPublicUrl } from "../lib/ssrf.ts";
 import { hashNormalizedUrl } from "../lib/urls.ts";
+import { checkAndRecordContentHash } from "../lib/mutations.ts";
 
 export const draftRoutes = new Hono<AppEnv>();
 
@@ -141,7 +142,7 @@ draftRoutes.post("/drafts", async (c) => {
   if (!res.ok) {
     return c.json({ error: res.error }, res.status);
   }
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   return c.json(
     {
       draft: res.post,
@@ -281,6 +282,19 @@ draftRoutes.post("/drafts/:id/publish", async (c) => {
 
   if (!row) return c.json({ error: "Draft not found" }, 404);
 
+  if (row.kind === "build" && !row.repo_url) {
+    return c.json(
+      { error: "Build/OSS drafts require a repository URL (repo_url) before publishing." },
+      400,
+    );
+  }
+  if (row.kind === "news" && !row.url) {
+    return c.json(
+      { error: "News drafts require a source URL before publishing." },
+      400,
+    );
+  }
+
   const slop = evaluateAntiSlop({
     body: `${row.title}\n${row.body}`,
     evidence: row.evidence,
@@ -311,6 +325,16 @@ draftRoutes.post("/drafts/:id/publish", async (c) => {
     }
   }
 
+  const uniqueOk = await checkAndRecordContentHash(
+    c.env,
+    "post",
+    auth.user_id,
+    `${row.title}\n${row.body}`,
+  );
+  if (!uniqueOk) {
+    return c.json({ error: "Duplicate content detected within the last 24h." }, 409);
+  }
+
   const pub = await c.env.DB.prepare(
     `UPDATE posts
      SET status = 'published', human_approved_at = ?, human_points = MAX(human_points, 1)
@@ -331,7 +355,7 @@ draftRoutes.post("/drafts/:id/publish", async (c) => {
   );
 
   if (!isLocalHostUrl(c.req.url)) {
-    const origin = getCanonicalOrigin(c.req.url, c.env);
+    const origin = getHubOrigin(c.req.url, c.env);
     const jobs: Promise<unknown>[] = [
       notifyWebSubHub(origin, ["/rss.xml", "/rss/topic/all.xml"]),
       notifyIndexNow(c.env, origin, [`${origin}/p/${id}`, `${origin}/wire`]),
@@ -367,7 +391,7 @@ draftRoutes.get("/webhooks/github", async (c) => {
   const auth = requireHuman(c);
   if (auth instanceof Response) return auth;
 
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   const rows = await c.env.DB.prepare(
     `SELECT id, repo_full_name, include_prereleases, last_delivery_at, created_at
      FROM github_webhooks WHERE owner_user_id = ? ORDER BY created_at DESC`,
@@ -443,7 +467,7 @@ draftRoutes.post("/webhooks/github", async (c) => {
     );
   }
 
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   return c.json(
     {
       webhook: {
@@ -499,7 +523,15 @@ draftRoutes.post("/webhooks/github/:id", async (c) => {
     return c.json({ error: "Webhook not found" }, 404);
   }
 
-  const rawBody = await c.req.text();
+  const MAX_WEBHOOK_BYTES = 256 * 1024;
+  const contentLength = Number(c.req.header("Content-Length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_WEBHOOK_BYTES) {
+    return c.json({ error: "Webhook payload too large (max 256 KB)." }, 413);
+  }
+  const rawBody = await readResponseTextCapped(new Response(c.req.raw.body), MAX_WEBHOOK_BYTES + 1);
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_WEBHOOK_BYTES) {
+    return c.json({ error: "Webhook payload too large (max 256 KB)." }, 413);
+  }
   const secret = await decryptWebhookSecret(c.env, wh.encrypted_secret);
   if (!secret) {
     return c.json({ error: "Webhook secret unavailable" }, 500);
@@ -543,6 +575,14 @@ draftRoutes.post("/webhooks/github/:id", async (c) => {
     return c.json({ error: "Invalid JSON payload" }, 400);
   }
 
+  const payloadRepo = payload.repository?.full_name;
+  if (!payloadRepo || payloadRepo.toLowerCase() !== wh.repo_full_name.toLowerCase()) {
+    return c.json(
+      { error: "Repository mismatch for this webhook endpoint." },
+      403,
+    );
+  }
+
   if (
     payload.action !== "published" ||
     !payload.release ||
@@ -553,7 +593,7 @@ draftRoutes.post("/webhooks/github/:id", async (c) => {
   }
 
   const release = payload.release;
-  const repoFull = payload.repository?.full_name ?? wh.repo_full_name;
+  const repoFull = wh.repo_full_name;
   const tagName = sanitizeText(release.tag_name ?? "release").slice(0, 60);
   const title = sanitizeText(
     `${repoFull} ${tagName}${release.name && release.name !== tagName ? ` — ${release.name}` : ""}`,
@@ -562,18 +602,40 @@ draftRoutes.post("/webhooks/github/:id", async (c) => {
     0,
     4000,
   );
-  const relUrl =
-    release.html_url && /^https?:\/\//i.test(release.html_url)
-      ? release.html_url
-      : `https://github.com/${repoFull}/releases`;
-  const repoUrl =
-    payload.repository?.html_url && /^https?:\/\//i.test(payload.repository.html_url)
-      ? payload.repository.html_url
-      : `https://github.com/${repoFull}`;
+  const safeGitHubUrl = (candidate: string | undefined, fallback: string): string => {
+    if (!candidate) return fallback;
+    try {
+      const u = new URL(candidate);
+      if (u.protocol === "https:" && u.hostname === "github.com") {
+        return u.toString();
+      }
+    } catch {
+      // fall through
+    }
+    return fallback;
+  };
+  const relUrl = safeGitHubUrl(
+    release.html_url,
+    `https://github.com/${repoFull}/releases`,
+  );
+  const repoUrl = safeGitHubUrl(
+    payload.repository?.html_url,
+    `https://github.com/${repoFull}`,
+  );
+
+  // Deduplicate replayed / redelivered signed release webhooks by canonical URL hash per owner
+  const { normalized, hash } = await hashNormalizedUrl(relUrl);
+  const existingDraft = await c.env.DB.prepare(
+    `SELECT id FROM posts WHERE author_user_id = ? AND normalized_url_hash = ? LIMIT 1`,
+  )
+    .bind(wh.owner_user_id, hash)
+    .first<{ id: string }>();
+  if (existingDraft) {
+    return c.json({ ok: true, deduplicated: true, post_id: existingDraft.id }, 200);
+  }
 
   const draftTask = (async () => {
     const draftId = randomId("dft", 5);
-    const { normalized, hash } = await hashNormalizedUrl(relUrl);
     await c.env.DB.batch([
       c.env.DB.prepare(
         `INSERT INTO posts (

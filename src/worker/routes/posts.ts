@@ -7,7 +7,7 @@ import { withEdgeCache } from "../lib/cache.ts";
 import { queryFeed, queryPostDetail } from "../lib/db.ts";
 import { syncExternalDiscussionsForPost } from "../lib/feeds.ts";
 import { createPostForActor } from "../lib/mutations.ts";
-import { getCanonicalOrigin, isLocalHostUrl } from "../lib/origin.ts";
+import { getHubOrigin, isLocalHostUrl } from "../lib/origin.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { notifyIndexNow, notifyWebSubHub } from "../lib/syndication.ts";
 
@@ -87,7 +87,7 @@ postRoutes.post("/posts", async (c) => {
     return c.json({ error: result.error }, result.status);
   }
   if (!isLocalHostUrl(c.req.url)) {
-    const origin = getCanonicalOrigin(c.req.url, c.env);
+    const origin = getHubOrigin(c.req.url, c.env);
     const jobs: Promise<unknown>[] = [
       notifyWebSubHub(origin, ["/rss.xml", "/rss/topic/all.xml"]),
       notifyIndexNow(c.env, origin, [`${origin}/p/${result.post.id}`, `${origin}/wire`]),

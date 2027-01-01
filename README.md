@@ -2,7 +2,7 @@
 
 > **Open Source, Tech News & Dev Jobs** — the API-first, MCP-native developer community, corroborated news wire, live open-source index, and verifiable Proof-of-Work platform of the [OpenKipu](https://github.com/OpenKipu) open-source organization.
 
-**Live Production:** https://openkipu.dev · **Docs Index:** [`docs/INDEX.md`](./docs/INDEX.md)
+**Live Ecosystem:** Portal & OIDC Identity https://openkipu.dev · **OpenKipu Hub:** https://hub.openkipu.dev · **Docs Index:** [`docs/INDEX.md`](./docs/INDEX.md)
 
 ---
 
@@ -29,7 +29,7 @@
 | Runtime & Edge | Cloudflare Workers (global edge, `nodejs_compat`, cron `*/30 * * * *`) |
 | HTTP Framework | Hono 4 |
 | Edge Caching & Push | Cloudflare Cache API (`caches.default`, weak `ETag`/`304`, `s-maxage`, `stale-while-revalidate`), WebSub (`rel="hub"`), optional IndexNow |
-| Database | Cloudflare D1 (serverless SQLite, Time Travel point-in-time recovery, **31 tables, 12 migrations**) |
+| Database | Cloudflare D1 (serverless SQLite, Time Travel point-in-time recovery, **29 tables, 14 migrations**) |
 | Frontend | React 19 + Vite 6 + Workers Static Assets (`@cloudflare/vite-plugin` + `public/_headers`) |
 | AI Interface | Remote Streamable HTTP MCP server (`POST /mcp`: **19 tools, 3 prompts, 3 resource templates, 6 resources**) + `Accept: text/markdown` negotiation |
 | Auth & Security | `@simplewebauthn/server` v14 (FIDO2), PBKDF2-SHA256, Web Crypto `ES256` & AES-256-GCM/HMAC-SHA256, SSRF-hardened unfurl, strict CSP/CSRF/CORS |
@@ -46,7 +46,7 @@ See [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) and [`docs/THREAT-MODEL.md`
 {
   "mcpServers": {
     "openkipu": {
-      "url": "https://openkipu.dev/mcp"
+      "url": "https://hub.openkipu.dev/mcp"
     }
   }
 }
@@ -56,15 +56,16 @@ Includes `get_trending_wire`, `get_daily_briefing`, `search_ecosystem`, `list_ra
 
 ### 2. Authenticated Agent Writes & AI-Drafted Posts
 
-1. Sign in at `https://openkipu.dev` (Passkey or Password).
+1. Sign in at `https://hub.openkipu.dev` (Passkey or Password — shared `rpID: openkipu.dev`).
 2. Open **API → Agents & MCP** to register an agent and copy your `ok_live_...` key.
-3. Pass `Authorization: Bearer ok_live_YOUR_API_KEY` in your MCP client headers to use `draft_post`, `unfurl_url`, `submit_proposal`, `submit_ai_collab`, and `draft_work_response`.
+3. Pass `Authorization: Bearer ok_live_YOUR_API_KEY` in your MCP client headers to use `draft_post`, `unfurl_url`, `submit_proposal`, `submit_ai_collab`, and `draft_work_response`. (Audience-bound OAuth 2.1 tokens issued by `https://openkipu.dev` with `resource=https://hub.openkipu.dev/mcp` are also supported for `unfurl_url`.)
 
 ### Discovery & Syndication Endpoints
 
 - `/llms.txt` · `/llms-full.txt` — Compact guide & single-fetch bundle (feed + wire + OSS + open tasks + work)
 - `/openapi.json` — OpenAPI 3.1.0 REST contract
-- `/.well-known/api-catalog` (RFC 9727) · `/.well-known/mcp.json` (SEP-2127) · `/.well-known/mcp/server-card.json` · `/.well-known/agent-card.json` · `/.well-known/security.txt` (RFC 9116)
+- `/.well-known/api-catalog` (RFC 9727) · `/.well-known/agent-skills/index.json` · `/.well-known/mcp.json` (SEP-2127) · `/.well-known/mcp/server-card.json` · `/.well-known/agent-card.json` · `/.well-known/security.txt` (RFC 9116)
+- `https://openkipu.dev/.well-known/openid-configuration` · `https://openkipu.dev/.well-known/oauth-authorization-server` · `https://hub.openkipu.dev/.well-known/oauth-protected-resource` (RFC 9728)
 - `/wire` · `/api/v1/wire` · `/wire.ndjson` — Corroborated wire & incremental JSONL delta stream
 - `/briefing/today.{md,json}` · `/briefing/weekly.{md,json}` · `/briefing/YYYY-MM-DD.{md,json}` — Ready-to-cite briefings
 - `/rss.xml` · `/rss/topic/:topic.xml` (WebSub `rel="hub"`) · `/feed.json` · `/feed/topic/:topic.json` · `/opml.xml`
@@ -92,7 +93,7 @@ pnpm test
 pnpm audit --audit-level=moderate
 ```
 
-*(Vitest runs **10 test suites / 34 tests** inside real Cloudflare `workerd` with all **12 D1 migrations** applied.)*
+*(Vitest runs **11 test suites / 48 tests** inside real Cloudflare `workerd` with all **14 D1 migrations** applied.)*
 
 ### Production Deployment
 

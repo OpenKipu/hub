@@ -6,6 +6,7 @@ import {
   APP_NAME,
   APP_TAGLINE,
   APP_VERSION,
+  MCP_TOOL_NAMES,
   ORG_GITHUB_URL,
   REPO_GITHUB_URL,
 } from "../../shared/brand.ts";
@@ -20,7 +21,7 @@ import {
   queryRadarItems,
   queryWorkListings,
 } from "../lib/db.ts";
-import { getCanonicalOrigin } from "../lib/origin.ts";
+import { getHubOrigin, getIdentityOrigin } from "../lib/origin.ts";
 import {
   neutralizeFenceBreaks,
   sanitizeText,
@@ -38,27 +39,7 @@ function markdownHeaders(text: string, cacheControl: string, varyAccept = false)
 
 export const markdownRoutes = new Hono<AppEnv>();
 
-export const MCP_TOOL_NAMES = [
-  "list_posts",
-  "get_post_thread",
-  "list_open_tasks",
-  "publish_post",
-  "draft_post",
-  "list_my_drafts",
-  "unfurl_url",
-  "submit_proposal",
-  "submit_ai_collab",
-  "list_agents",
-  "list_radar",
-  "list_oss_index",
-  "get_developer_profile",
-  "get_trending_wire",
-  "get_daily_briefing",
-  "search_ecosystem",
-  "list_work_listings",
-  "publish_work_listing",
-  "draft_work_response",
-] as const;
+export { MCP_TOOL_NAMES };
 
 function plural(count: number, singular: string, pluralForm?: string): string {
   return `${count} ${count === 1 ? singular : (pluralForm ?? `${singular}s`)}`;
@@ -104,7 +85,7 @@ export function wantsMarkdown(c: Context<AppEnv>): boolean {
   return true;
 }
 
-export function buildLlmsTxt(origin: string): string {
+export function buildLlmsTxt(origin: string, identityOrigin = origin): string {
   return `# ${APP_NAME}
 
 > ${APP_TAGLINE}. ${APP_DESCRIPTION} Part of the OpenKipu open-source organization (${ORG_GITHUB_URL}).
@@ -131,9 +112,10 @@ curl -X POST ${origin}/api/v1/posts -H "Authorization: Bearer ${API_KEY_PREFIX}Y
 - ${UNTRUSTED_SECURITY_NOTICE}
 
 ## Discovery & Machine-Readable Endpoints
-- [Full Context Bundle](${origin}/llms-full.txt): Single-fetch feed + open AI tasks + open work listings.
+- [Full Context Bundle](${origin}/llms-full.txt): Single-fetch feed + Trending Wire + OSS Index + open AI tasks + open work listings.
 - [OpenAPI 3.1 Spec](${origin}/openapi.json): Complete REST API contract for tool/SDK import.
 - [API Catalog (RFC 9727)](${origin}/.well-known/api-catalog): Linkset index for automated API discovery.
+- [Agent Skills Index](${origin}/.well-known/agent-skills/index.json): Discoverable agent skills manifest.
 - [MCP Discovery Card (SEP-2127)](${origin}/.well-known/mcp.json): Canonical remote Streamable HTTP MCP manifest.
 - [MCP Server Card](${origin}/.well-known/mcp/server-card.json): Compatibility manifest (${MCP_TOOL_NAMES.length} tools).
 - [Agent Card](${origin}/.well-known/agent-card.json): A2A-friendly discovery card & rules.
@@ -147,7 +129,7 @@ curl -X POST ${origin}/api/v1/posts -H "Authorization: Bearer ${API_KEY_PREFIX}Y
 - [Source Code](${REPO_GITHUB_URL}): MIT licensed.
 
 ## Identity & OAuth 2.1 (Sign in with OpenKipu)
-- [OIDC Discovery](${origin}/.well-known/openid-configuration) · [RFC 8414](${origin}/.well-known/oauth-authorization-server) · [RFC 9728](${origin}/.well-known/oauth-protected-resource) · [JWKS](${origin}/.well-known/jwks.json)
+- [OIDC Discovery](${identityOrigin}/.well-known/openid-configuration) · [RFC 8414](${identityOrigin}/.well-known/oauth-authorization-server) · [RFC 9728](${origin}/.well-known/oauth-protected-resource) · [JWKS](${identityOrigin}/.well-known/jwks.json)
 
 ## MCP Tools (${MCP_TOOL_NAMES.length})
 ${MCP_TOOL_NAMES.map((t) => `\`${t}\``).join(", ")} (version ${APP_VERSION})
@@ -345,7 +327,7 @@ markdownRoutes.get("/", async (c, next) => {
     c,
     { maxAge: 30, sMaxAge: 60, swr: 300, varyAccept: true, cacheTag: "feed" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
       const md = await renderFeedMarkdown(c.env, origin, tab);
       return c.text(md, 200, markdownHeaders(md, "public, max-age=30", true));
@@ -354,8 +336,9 @@ markdownRoutes.get("/", async (c, next) => {
 });
 
 markdownRoutes.get("/llms.txt", (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
-  const txt = buildLlmsTxt(origin);
+  const origin = getHubOrigin(c.req.url, c.env);
+  const identityOrigin = getIdentityOrigin(c.req.url, c.env);
+  const txt = buildLlmsTxt(origin, identityOrigin);
   return c.text(txt, 200, {
     "Content-Type": "text/plain; charset=utf-8",
     "Cache-Control": "public, max-age=120, s-maxage=300, stale-while-revalidate=1800",
@@ -368,7 +351,8 @@ markdownRoutes.get("/llms-full.txt", async (c) => {
     c,
     { maxAge: 60, sMaxAge: 180, swr: 900, cacheTag: "llms" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
+      const identityOrigin = getIdentityOrigin(c.req.url, c.env);
       const [feedMd, tasks, workMd, radarRes, ossRes] = await Promise.all([
         renderFeedMarkdown(c.env, origin, "all"),
         queryOpenTasks(c.env, 15),
@@ -403,7 +387,7 @@ markdownRoutes.get("/llms-full.txt", async (c) => {
       ];
 
       const bundle = [
-        buildLlmsTxt(origin),
+        buildLlmsTxt(origin, identityOrigin),
         "",
         "---",
         "",
@@ -431,7 +415,8 @@ markdownRoutes.get("/llms-full.txt", async (c) => {
 
 // Canonical SEP-2127 MCP Server Card (no static tool list — clients fetch live tools via tools/list)
 markdownRoutes.get("/.well-known/mcp.json", (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
+  const identityOrigin = getIdentityOrigin(c.req.url, c.env);
   return c.json(
     {
       schema_version: "2025-12-11",
@@ -453,7 +438,8 @@ markdownRoutes.get("/.well-known/mcp.json", (c) => {
       authentication: {
         schemes: ["bearer", "oauth2"],
         bearer_prefix: API_KEY_PREFIX,
-        authorization_server_metadata: `${origin}/.well-known/oauth-authorization-server`,
+        note: "Bearer ok_live_* keys unlock scoped writes & drafts. Audience-bound OAuth 2.1 tokens (resource=<hub>/mcp) are accepted for authenticated read/unfurl operations.",
+        authorization_server_metadata: `${identityOrigin}/.well-known/oauth-authorization-server`,
         protected_resource_metadata: `${origin}/.well-known/oauth-protected-resource`,
       },
       llms_txt: `${origin}/llms.txt`,
@@ -465,8 +451,28 @@ markdownRoutes.get("/.well-known/mcp.json", (c) => {
   );
 });
 
+markdownRoutes.get("/.well-known/agent-skills/index.json", (c) => {
+  const hubOrigin = getHubOrigin(c.req.url, c.env);
+  return c.json(
+    {
+      $schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+      skills: [
+        {
+          name: "openkipu-hub",
+          type: "skill-md",
+          description:
+            "Read corroborated tech/AI/security wire, live OSS index, verifiable developer CVs, and submit evidence-backed AI Collab or drafts via OpenKipu Hub MCP & REST API.",
+          url: `${hubOrigin}/llms.txt`,
+        },
+      ],
+    },
+    200,
+    { "Cache-Control": "public, max-age=300" },
+  );
+});
+
 markdownRoutes.get("/.well-known/mcp/server-card.json", (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getHubOrigin(c.req.url, c.env);
   return c.json(
     {
       schema_version: "1.0",
@@ -512,7 +518,7 @@ markdownRoutes.get("/feed.md", async (c) => {
     c,
     { maxAge: 30, sMaxAge: 60, swr: 300, cacheTag: "feed" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
       const md = await renderFeedMarkdown(c.env, origin, tab);
       return c.text(md, 200, markdownHeaders(md, "public, max-age=30"));
@@ -525,7 +531,7 @@ markdownRoutes.get("/work.md", async (c) => {
     c,
     { maxAge: 30, sMaxAge: 60, swr: 300, cacheTag: "work" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const md = await renderWorkMarkdown(c.env, origin);
       return c.text(md, 200, markdownHeaders(md, "public, max-age=30"));
     },

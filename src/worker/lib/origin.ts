@@ -111,11 +111,14 @@ export function isTrustedBrowserOrigin(
   reqUrl: string,
   env: Env,
 ): boolean {
-  const reqOrigin = new URL(reqUrl).origin;
   const hubOrigin = getHubOrigin(reqUrl, env);
   const apexOrigin = getApexOrigin(reqUrl, env);
-  if (origin === reqOrigin || origin === hubOrigin || origin === apexOrigin) return true;
-  const isLocalOrigin = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-  if (isLocalOrigin && isLocalDevEnv(reqUrl, env)) return true;
+  if (origin === hubOrigin || origin === apexOrigin) return true;
+  if (isLocalDevEnv(reqUrl, env)) {
+    const reqOrigin = new URL(reqUrl).origin;
+    if (origin === reqOrigin) return true;
+    const isLocalOrigin = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+    if (isLocalOrigin) return true;
+  }
   return false;
 }

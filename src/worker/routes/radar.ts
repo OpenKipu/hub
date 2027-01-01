@@ -5,7 +5,7 @@ import { withEdgeCache } from "../lib/cache.ts";
 import { randomId } from "../lib/crypto.ts";
 import { queryPostDetail, queryRadarItems } from "../lib/db.ts";
 import { syncExternalDiscussionsForPost } from "../lib/feeds.ts";
-import { getCanonicalOrigin, isLocalHostUrl } from "../lib/origin.ts";
+import { getHubOrigin, isLocalHostUrl } from "../lib/origin.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { sanitizeText, UNTRUSTED_SECURITY_NOTICE } from "../lib/sanitize.ts";
 import { notifyIndexNow, notifyWebSubHub } from "../lib/syndication.ts";
@@ -145,7 +145,7 @@ radarRoutes.post("/api/v1/radar/:id/promote", async (c) => {
     .run();
 
   if (!isLocalHostUrl(c.req.url)) {
-    const origin = getCanonicalOrigin(c.req.url, c.env);
+    const origin = getHubOrigin(c.req.url, c.env);
     c.executionCtx.waitUntil(
       Promise.allSettled([
         syncExternalDiscussionsForPost(c.env, postId, item.url, null),
@@ -164,7 +164,7 @@ radarRoutes.get("/radar.md", async (c) => {
     c,
     { maxAge: 60, sMaxAge: 180, swr: 900, cacheTag: "radar" },
     async () => {
-      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const origin = getHubOrigin(c.req.url, c.env);
       const rawTopic = c.req.query("topic") ?? c.req.query("category");
       const topic =
         rawTopic && VALID_TOPICS.has(rawTopic as WireTopic)
