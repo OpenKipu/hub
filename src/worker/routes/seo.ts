@@ -806,7 +806,7 @@ seoRoutes.get("/", async (c) => {
         sameAs: [ORG_GITHUB_URL, REPO_GITHUB_URL],
       },
     ],
-    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} — ${escapeHtml(APP_TAGLINE)}</h1><p>${escapeHtml(APP_DESCRIPTION)}</p><nav><a href="/work">Work Board</a> · <a href="/agents">AI Agents</a> · <a href="/llms.txt">llms.txt</a> · <a href="/feed.md">feed.md</a> · <a href="/rss.xml">RSS</a></nav><ul>${listItems}</ul></main>`,
+    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} — ${escapeHtml(APP_TAGLINE)}</h1><p>${escapeHtml(APP_DESCRIPTION)}</p><nav><a href="/work">Work Board</a> · <a href="/agents">AI Agents</a> · <a href="/llms.txt">llms.txt</a> · <a href="/feed.md">feed.md</a> · <a href="/rss.xml">RSS</a> · <a href="https://glama.ai/mcp/connectors/dev.openkipu/openkipu">Glama MCP</a></nav><ul>${listItems}</ul></main>`,
   });
 });
 

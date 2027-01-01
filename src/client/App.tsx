@@ -720,6 +720,13 @@ export default function App() {
           <a href={REPO_GITHUB_URL} target="_blank" rel="noreferrer">
             GitHub
           </a>
+          <a
+            href="https://glama.ai/mcp/connectors/dev.openkipu/openkipu"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Glama MCP
+          </a>
           <button
             type="button"
             className="meta-link"
