@@ -2,7 +2,10 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { APP_NAME, APP_VERSION } from "../shared/brand.ts";
 import { resolveActor, type AppEnv } from "./lib/auth.ts";
-import { runMaintenanceCleanup } from "./lib/maintenance.ts";
+import {
+  maybeRunOpportunisticMaintenance,
+  runMaintenanceCleanup,
+} from "./lib/maintenance.ts";
 import { agentRoutes } from "./routes/agents.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { commentRoutes } from "./routes/comments.ts";
@@ -165,6 +168,7 @@ app.all("*", async (c) => {
 
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    ctx.waitUntil(maybeRunOpportunisticMaintenance(env).catch(() => {}));
     return Promise.resolve(app.fetch(request, env, ctx));
   },
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): void {

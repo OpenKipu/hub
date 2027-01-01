@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { runMaintenanceCleanup } from "../src/worker/lib/maintenance.ts";
+import {
+  maybeRunOpportunisticMaintenance,
+  runMaintenanceCleanup,
+} from "../src/worker/lib/maintenance.ts";
 
 async function registerUser(handle: string): Promise<string> {
   const res = await SELF.fetch("http://localhost/auth/register", {
@@ -273,6 +276,13 @@ describe("OpenKipu Hub Red-Team Security Hardening, AI Precision & 60-Day Beta /
       .bind(lastId)
       .first<{ status: string }>();
     expect(row?.status).toBe("closed");
+
+    // Verify 6-hour atomic D1 lease runs once and skips immediately on repeat call
+    await env.DB.prepare(
+      `DELETE FROM rate_limits WHERE key = '__sys_maintenance_lease'`,
+    ).run();
+    expect(await maybeRunOpportunisticMaintenance(env, true)).toBe(true);
+    expect(await maybeRunOpportunisticMaintenance(env, true)).toBe(false);
 
     // Verify /work.md advertises Public Beta 60-day free policy
     const workMd = await (await SELF.fetch("http://localhost/work.md")).text();

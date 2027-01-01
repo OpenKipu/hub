@@ -33,7 +33,9 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
       `UPDATE work_listings SET status = 'closed'
        WHERE status = 'open' AND expires_at IS NOT NULL AND expires_at <= ?`,
     ).bind(nowSec),
-    env.DB.prepare(`DELETE FROM rate_limits WHERE reset_at < ?`).bind(nowSec - 60),
+    env.DB.prepare(
+      `DELETE FROM rate_limits WHERE reset_at < ? AND key != '__sys_maintenance_lease'`,
+    ).bind(nowSec - 60),
     env.DB.prepare(`DELETE FROM webauthn_challenges WHERE expires_at < ?`).bind(nowSec - 60),
     env.DB.prepare(`DELETE FROM oauth_codes WHERE expires_at < ?`).bind(nowSec - 60),
     env.DB.prepare(`DELETE FROM oauth_par_requests WHERE expires_at < ?`).bind(nowSec - 60),
@@ -65,4 +67,40 @@ export async function runMaintenanceCleanup(env: Env): Promise<CleanupSummary> {
 
   console.log(JSON.stringify({ event: "maintenance_cleanup", ...summary }));
   return summary;
+}
+
+const MAINTENANCE_LEASE_SEC = 6 * 3600; // every 6 hours
+let lastIsolateCheckMs = 0;
+
+// Runs cleanup at most once every 6 hours via an atomic D1 lease inside ctx.waitUntil(),
+// requiring zero Cron trigger slots on Cloudflare Workers Free accounts.
+export async function maybeRunOpportunisticMaintenance(
+  env: Env,
+  forceCheck = false,
+): Promise<boolean> {
+  const nowMs = Date.now();
+  if (!forceCheck && nowMs - lastIsolateCheckMs < 15 * 60 * 1000) {
+    return false;
+  }
+  lastIsolateCheckMs = nowMs;
+
+  const nowSec = Math.floor(nowMs / 1000);
+  const nextLease = nowSec + MAINTENANCE_LEASE_SEC;
+  const lease = await env.DB.prepare(
+    `INSERT INTO rate_limits (key, count, reset_at)
+     VALUES ('__sys_maintenance_lease', 1, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN reset_at <= ? THEN 1 ELSE count + 1 END,
+       reset_at = CASE WHEN reset_at <= ? THEN ? ELSE reset_at END
+     RETURNING count`,
+  )
+    .bind(nextLease, nowSec, nowSec, nextLease)
+    .first<{ count: number }>();
+
+  if ((lease?.count ?? 0) !== 1) {
+    return false;
+  }
+
+  await runMaintenanceCleanup(env);
+  return true;
 }

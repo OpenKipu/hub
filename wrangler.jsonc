@@ -54,8 +54,5 @@
     "APP_URL": "https://openkipu-hub.pepepop2000.workers.dev",
     "GITHUB_OAUTH_ENABLED": "false",
     "DEV_LOGIN_ENABLED": "false"
-  },
-  "triggers": {
-    "crons": ["0 3 * * *"]
   }
 }
