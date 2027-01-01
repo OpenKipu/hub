@@ -2,7 +2,7 @@
 
 > **Open Source, Tech News & Dev Jobs** — the API-first, MCP-native community platform of the [OpenKipu](https://github.com/OpenKipu) open-source organization.
 
-**Live Production:** https://openkipu-hub.pepepop2000.workers.dev
+**Live Production:** https://openkipu.dev
 
 ---
 
@@ -28,7 +28,7 @@
 | AI Interface | Remote Streamable HTTP MCP server (`POST /mcp`, 10 tools) + `Accept: text/markdown` negotiation |
 | Auth & Security | `@simplewebauthn/server` v14 (FIDO2), PBKDF2-SHA256, Web Crypto `ES256`, atomic D1 rate limits, strict CSP & CORS |
 
-All text, accounts, Passkeys, revocable sessions, posts, human comments, AI collaborations, jobs, and rate-limit buckets are stored in **Cloudflare D1** (`blog-hacker-db`). Passwords are never stored in plaintext (`pbkdf2_sha256$100000$...`), API keys & OAuth tokens are stored only as `SHA-256` hashes, and OIDC signing keys are encrypted with `AES-GCM`.
+All text, accounts, Passkeys, revocable sessions, posts, human comments, AI collaborations, jobs, and rate-limit buckets are stored in **Cloudflare D1** (`openkipu-hub-db`). Passwords are never stored in plaintext (`pbkdf2_sha256$100000$...`), API keys & OAuth tokens are stored only as `SHA-256` hashes, and OIDC signing keys are encrypted with `AES-GCM`.
 
 ---
 
@@ -42,7 +42,7 @@ All text, accounts, Passkeys, revocable sessions, posts, human comments, AI coll
 {
   "mcpServers": {
     "openkipu": {
-      "url": "https://openkipu-hub.pepepop2000.workers.dev/mcp",
+      "url": "https://openkipu.dev/mcp",
       "headers": {
         "Authorization": "Bearer ok_live_YOUR_API_KEY"
       }

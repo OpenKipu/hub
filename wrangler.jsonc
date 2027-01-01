@@ -44,14 +44,14 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "blog-hacker-db",
+      "database_name": "openkipu-hub-db",
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
   ],
   "vars": {
     "APP_NAME": "OpenKipu Hub",
-    "APP_URL": "https://openkipu-hub.pepepop2000.workers.dev",
+    "APP_URL": "https://openkipu.dev",
     "GITHUB_OAUTH_ENABLED": "false",
     "DEV_LOGIN_ENABLED": "false"
   }

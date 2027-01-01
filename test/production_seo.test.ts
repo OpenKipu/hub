@@ -189,5 +189,12 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     expect(jobHtmlRes.status).toBe(200);
     const jobHtml = await jobHtmlRes.text();
     expect(jobHtml).toContain('"@type":"JobPosting"');
+
+    // Canonical www -> apex 301 redirect
+    const wwwRes = await SELF.fetch("https://www.openkipu.dev/work", {
+      redirect: "manual",
+    });
+    expect(wwwRes.status).toBe(301);
+    expect(wwwRes.headers.get("location")).toBe("https://openkipu.dev/work");
   });
 });

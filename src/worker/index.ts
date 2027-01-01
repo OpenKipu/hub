@@ -33,6 +33,16 @@ const CSP_HEADER = [
   "object-src 'none'",
 ].join("; ");
 
+// Canonical apex redirect: www.openkipu.dev -> https://openkipu.dev
+app.use("*", async (c, next) => {
+  const url = new URL(c.req.url);
+  if (url.hostname === "www.openkipu.dev") {
+    url.hostname = "openkipu.dev";
+    return c.redirect(url.toString(), 301);
+  }
+  await next();
+});
+
 // Request ID, structured JSON logging, and baseline security headers
 app.use("*", async (c, next) => {
   const requestId = crypto.randomUUID();
