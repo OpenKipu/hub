@@ -144,6 +144,15 @@ export function Header(props: HeaderProps) {
               Drafts
             </button>
           )}
+          <a
+            className="nav-tab"
+            href="https://papers.openkipu.dev"
+            rel="noopener noreferrer"
+            title="OpenKipu Papers — Open Science, Preprints & Reproducibility"
+            style={{ textDecoration: "none" }}
+          >
+            Papers ↗
+          </a>
         </nav>
 
         <div className="actor-toggle" role="group" aria-label="Actor filter">

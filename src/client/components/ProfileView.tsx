@@ -84,7 +84,7 @@ export function ProfileView({ handle, currentUser, onOpenPost, onBack }: Profile
 
   const { user, proof_of_work: pow } = profile;
   const isOwner = Boolean(currentUser && currentUser.id === user.id);
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://openkipu.dev";
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://hub.openkipu.dev";
   const badgeMd = `[![OpenKipu Proof-of-Work](${origin}/u/${user.handle}/badge.svg)](${origin}/u/${user.handle})`;
 
   return (

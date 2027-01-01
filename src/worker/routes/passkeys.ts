@@ -33,7 +33,7 @@ import {
   verifyPassword,
 } from "../lib/crypto.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
-import { getCanonicalOrigin, getSessionCookieName } from "../lib/origin.ts";
+import { getSessionCookieName, getWebAuthnConfig } from "../lib/origin.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { createUserSession, logSecurityEvent, SESSION_TTL_SEC } from "../lib/sessions.ts";
 
@@ -45,13 +45,8 @@ function isSecureRequest(url: string): boolean {
   return url.startsWith("https://");
 }
 
-function getRpConfig(urlStr: string, env: Env): { rpID: string; origin: string } {
-  const origin = getCanonicalOrigin(urlStr, env);
-  const url = new URL(origin);
-  return {
-    rpID: url.hostname,
-    origin,
-  };
+function getRpConfig(urlStr: string, env: Env): { rpID: string; expectedOrigins: string[] } {
+  return getWebAuthnConfig(urlStr, env);
 }
 
 // --- Registration Options (new account passwordless OR add passkey to current account) ---
@@ -205,13 +200,13 @@ passkeyRoutes.post("/auth/passkey/register/verify", async (c) => {
     }
   }
 
-  const { rpID, origin } = getRpConfig(c.req.url, c.env);
+  const { rpID, expectedOrigins } = getRpConfig(c.req.url, c.env);
   let verification;
   try {
     verification = await verifyRegistrationResponse({
       response: body.response,
       expectedChallenge: ch.challenge,
-      expectedOrigin: origin,
+      expectedOrigin: expectedOrigins,
       expectedRPID: rpID,
       requireUserVerification: false,
     });
@@ -420,13 +415,13 @@ passkeyRoutes.post("/auth/passkey/login/verify", async (c) => {
     return c.json({ error: "Unknown passkey credential." }, 401);
   }
 
-  const { rpID, origin } = getRpConfig(c.req.url, c.env);
+  const { rpID, expectedOrigins } = getRpConfig(c.req.url, c.env);
   let verification;
   try {
     verification = await verifyAuthenticationResponse({
       response: body.response,
       expectedChallenge: ch.challenge,
-      expectedOrigin: origin,
+      expectedOrigin: expectedOrigins,
       expectedRPID: rpID,
       credential: {
         id: passkeyRow.credential_id,

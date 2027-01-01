@@ -10,7 +10,7 @@ export function WireView() {
   const [copied, setCopied] = useState<string | null>(null);
 
   const origin =
-    typeof window !== "undefined" ? window.location.origin : "https://openkipu.dev";
+    typeof window !== "undefined" ? window.location.origin : "https://hub.openkipu.dev";
 
   const load = useCallback(async () => {
     setLoading(true);

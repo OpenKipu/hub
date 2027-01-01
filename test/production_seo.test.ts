@@ -264,11 +264,70 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     expect(jobHtmlRes.status).toBe(200);
     expect(await jobHtmlRes.text()).toContain('"@type":"JobPosting"');
 
-    // Canonical www -> apex 301 redirect
-    const wwwRes = await SELF.fetch("https://www.openkipu.dev/work", {
+    // Canonical single-hop www -> hub/apex 301 redirects & multi-subdomain portal routing
+    const wwwWorkRes = await SELF.fetch("https://www.openkipu.dev/work", {
       redirect: "manual",
     });
-    expect(wwwRes.status).toBe(301);
-    expect(wwwRes.headers.get("location")).toBe("https://openkipu.dev/work");
+    expect(wwwWorkRes.status).toBe(301);
+    expect(wwwWorkRes.headers.get("location")).toBe("https://hub.openkipu.dev/work");
+
+    const wwwRootRes = await SELF.fetch("https://www.openkipu.dev/", {
+      redirect: "manual",
+    });
+    expect(wwwRootRes.status).toBe(301);
+    expect(wwwRootRes.headers.get("location")).toBe("https://openkipu.dev/");
+
+    const apexHomeRes = await SELF.fetch("https://openkipu.dev/");
+    expect(apexHomeRes.status).toBe(200);
+    const apexHomeHtml = await apexHomeRes.text();
+    expect(apexHomeHtml).toContain("https://hub.openkipu.dev");
+    expect(apexHomeHtml).toContain("https://papers.openkipu.dev");
+
+    const apexLlmsRes = await SELF.fetch("https://openkipu.dev/llms.txt");
+    expect(apexLlmsRes.status).toBe(200);
+    expect(apexLlmsRes.headers.get("x-markdown-tokens")).toBeTruthy();
+    const apexLlmsTxt = await apexLlmsRes.text();
+    expect(apexLlmsTxt).toContain("OpenKipu Ecosystem");
+    expect(apexLlmsTxt).toContain("https://papers.openkipu.dev/mcp");
+
+    const apexMovedRes = await SELF.fetch("https://openkipu.dev/p/openkipu-hub", {
+      redirect: "manual",
+    });
+    expect(apexMovedRes.status).toBe(301);
+    expect(apexMovedRes.headers.get("location")).toBe("https://hub.openkipu.dev/p/openkipu-hub");
+
+    const apexOidcRes = await SELF.fetch("https://openkipu.dev/.well-known/openid-configuration");
+    expect(apexOidcRes.status).toBe(200);
+    const apexOidc = (await apexOidcRes.json()) as { issuer: string };
+    expect(apexOidc.issuer).toBe("https://openkipu.dev");
+
+    const hubHomeRes = await SELF.fetch("https://hub.openkipu.dev/");
+    expect(hubHomeRes.status).toBe(200);
+    const hubHomeHtml = await hubHomeRes.text();
+    expect(hubHomeHtml).toContain('"@type":"WebSite"');
+    expect(hubHomeHtml).toContain('href="https://hub.openkipu.dev/"');
+
+    const passkeyOptsRes = await SELF.fetch("https://hub.openkipu.dev/auth/passkey/login/options", {
+      method: "POST",
+    });
+    expect(passkeyOptsRes.status).toBe(200);
+    const passkeyOpts = (await passkeyOptsRes.json()) as { options: { rpId: string } };
+    expect(passkeyOpts.options.rpId).toBe("openkipu.dev");
+
+    // Verify ok_app_papers public client enforces PKCE S256
+    const badPapersAuth = await SELF.fetch(
+      "https://openkipu.dev/api/v1/oauth/authorize-info?client_id=ok_app_papers&redirect_uri=https://papers.openkipu.dev/auth/callback&response_type=code&scope=openid+profile",
+    );
+    expect(badPapersAuth.status).toBe(400);
+
+    const goodPapersAuth = await SELF.fetch(
+      "https://openkipu.dev/api/v1/oauth/authorize-info?client_id=ok_app_papers&redirect_uri=https://papers.openkipu.dev/auth/callback&response_type=code&scope=openid+profile&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256",
+    );
+    expect(goodPapersAuth.status).toBe(200);
+    const papersAuthInfo = (await goodPapersAuth.json()) as {
+      client: { id: string; client_type: string };
+    };
+    expect(papersAuthInfo.client.id).toBe("ok_app_papers");
+    expect(papersAuthInfo.client.client_type).toBe("public");
   });
 });

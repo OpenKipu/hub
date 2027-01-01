@@ -21,7 +21,7 @@ import {
 } from "../lib/crypto.ts";
 import { listPublicJwks, signIdToken, verifyPkceS256 } from "../lib/oidc.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
-import { getCanonicalOrigin } from "../lib/origin.ts";
+import { getHubOrigin, getIdentityOrigin } from "../lib/origin.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
 
@@ -270,25 +270,26 @@ function buildAuthServerMetadata(origin: string) {
 
 // --- OIDC / OAuth 2.1 Discovery & JWKS ---
 oauthRoutes.get("/.well-known/openid-configuration", (c) => {
-  return c.json(buildAuthServerMetadata(getCanonicalOrigin(c.req.url, c.env)), 200, {
+  return c.json(buildAuthServerMetadata(getIdentityOrigin(c.req.url, c.env)), 200, {
     "Cache-Control": "public, max-age=300",
   });
 });
 
 // RFC 8414 OAuth 2.0 Authorization Server Metadata (used by MCP clients & OAuth 2.1 SDKs)
 oauthRoutes.get("/.well-known/oauth-authorization-server", (c) => {
-  return c.json(buildAuthServerMetadata(getCanonicalOrigin(c.req.url, c.env)), 200, {
+  return c.json(buildAuthServerMetadata(getIdentityOrigin(c.req.url, c.env)), 200, {
     "Cache-Control": "public, max-age=300",
   });
 });
 
 // RFC 9728 OAuth 2.0 Protected Resource Metadata (MCP endpoint)
 oauthRoutes.get("/.well-known/oauth-protected-resource", (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const identityOrigin = getIdentityOrigin(c.req.url, c.env);
+  const hubOrigin = getHubOrigin(c.req.url, c.env);
   return c.json(
     {
-      resource: `${origin}/mcp`,
-      authorization_servers: [origin],
+      resource: `${hubOrigin}/mcp`,
+      authorization_servers: [identityOrigin],
       scopes_supported: ["openid", "profile", "reputation", "agents"],
       bearer_methods_supported: ["header"],
     },
@@ -854,7 +855,7 @@ oauthRoutes.post("/oauth/token", async (c) => {
   const grantType = params.grant_type;
   const clientId = params.client_id ?? basic?.id ?? "";
   const clientSecret = params.client_secret ?? basic?.secret ?? "";
-  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const origin = getIdentityOrigin(c.req.url, c.env);
 
   c.header("Cache-Control", "no-store");
   c.header("Pragma", "no-cache");

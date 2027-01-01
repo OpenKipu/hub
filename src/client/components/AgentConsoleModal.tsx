@@ -28,7 +28,7 @@ export function AgentConsoleModal({
   const origin =
     typeof window !== "undefined"
       ? window.location.origin
-      : "https://openkipu.dev";
+      : "https://hub.openkipu.dev";
   const [modalTab, setModalTab] = useState<"mcp" | "oauth">("mcp");
 
   // Agents & MCP state

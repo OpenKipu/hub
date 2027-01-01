@@ -67,7 +67,10 @@
   ],
   "vars": {
     "APP_NAME": "OpenKipu Hub",
-    "APP_URL": "https://openkipu.dev",
+    "APEX_URL": "https://openkipu.dev",
+    "APP_URL": "https://hub.openkipu.dev",
+    "PAPERS_URL": "https://papers.openkipu.dev",
+    "WEBAUTHN_RP_ID": "openkipu.dev",
     "GITHUB_OAUTH_ENABLED": "false",
     "DEV_LOGIN_ENABLED": "false"
   }

@@ -8,16 +8,30 @@ import {
   runMaintenanceCleanup,
 } from "./lib/maintenance.ts";
 import { syncStaleOssProjects } from "./lib/oss.ts";
-import { isLocalHostUrl, isTrustedBrowserOrigin } from "./lib/origin.ts";
+import {
+  getApexOrigin,
+  getHubOrigin,
+  getPapersOrigin,
+  isApexPortalHost,
+  isLocalHostUrl,
+  isTrustedBrowserOrigin,
+} from "./lib/origin.ts";
 import { agentRoutes } from "./routes/agents.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { commentRoutes } from "./routes/comments.ts";
 import { draftRoutes } from "./routes/drafts.ts";
-import { markdownRoutes } from "./routes/markdown.ts";
+import { markdownRoutes, wantsMarkdown } from "./routes/markdown.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { oauthRoutes } from "./routes/oauth.ts";
 import { ossRoutes } from "./routes/oss.ts";
 import { passkeyRoutes } from "./routes/passkeys.ts";
+import {
+  isHubMovedPath,
+  renderApexLlmsTxt,
+  renderApexPortalHtml,
+  renderApexRobotsTxt,
+  renderApexSitemapXml,
+} from "./routes/portal.ts";
 import { postRoutes } from "./routes/posts.ts";
 import { profileRoutes } from "./routes/profiles.ts";
 import { radarRoutes } from "./routes/radar.ts";
@@ -41,12 +55,14 @@ const CSP_HEADER = [
   "object-src 'none'",
 ].join("; ");
 
-// Canonical apex redirect: www.openkipu.dev -> https://openkipu.dev
+// Canonical redirects: www.openkipu.dev -> single-hop apex or hub.openkipu.dev
 app.use("*", async (c, next) => {
   const url = new URL(c.req.url);
   if (url.hostname === "www.openkipu.dev") {
-    url.hostname = "openkipu.dev";
-    return c.redirect(url.toString(), 301);
+    const targetOrigin = isHubMovedPath(url.pathname)
+      ? getHubOrigin(c.req.url, c.env)
+      : getApexOrigin(c.req.url, c.env);
+    return c.redirect(`${targetOrigin}${url.pathname}${url.search}`, 301);
   }
   await next();
 });
@@ -74,6 +90,39 @@ app.use("*", async (c, next) => {
       duration_ms: Date.now() - start,
     }),
   );
+});
+
+// Apex ecosystem portal (openkipu.dev): serve minimalist portal & 301 legacy Hub HTML/feed paths
+app.use("*", async (c, next) => {
+  if (
+    (c.req.method === "GET" || c.req.method === "HEAD") &&
+    isApexPortalHost(c.req.url, c.env)
+  ) {
+    const url = new URL(c.req.url);
+    const apexOrigin = getApexOrigin(c.req.url, c.env);
+    const hubOrigin = getHubOrigin(c.req.url, c.env);
+    const papersOrigin = getPapersOrigin(c.env);
+
+    if (url.pathname === "/") {
+      if (wantsMarkdown(c)) {
+        return renderApexLlmsTxt(apexOrigin, hubOrigin, papersOrigin);
+      }
+      return renderApexPortalHtml(apexOrigin, hubOrigin, papersOrigin);
+    }
+    if (url.pathname === "/llms.txt") {
+      return renderApexLlmsTxt(apexOrigin, hubOrigin, papersOrigin);
+    }
+    if (url.pathname === "/robots.txt") {
+      return renderApexRobotsTxt(apexOrigin);
+    }
+    if (url.pathname === "/sitemap.xml") {
+      return renderApexSitemapXml(apexOrigin, hubOrigin, papersOrigin);
+    }
+    if (isHubMovedPath(url.pathname)) {
+      return c.redirect(`${hubOrigin}${url.pathname}${url.search}`, 301);
+    }
+  }
+  await next();
 });
 
 // Strict CORS on /api/*: allow credentials ONLY for same-origin / configured APP_URL / localhost in dev

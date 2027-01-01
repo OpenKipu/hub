@@ -4,7 +4,7 @@
   "title": "OpenKipu Hub",
   "description": "Open-source developer community, cross-source corroborated tech/AI/security news wire (51 primary feeds + daily/weekly briefings), live OSS index, verifiable Proof-of-Work CVs, AI Collab ledger, and bilateral job board with native Streamable HTTP MCP (19 tools, 3 prompts), OAuth 2.1, and WebAuthn Passkeys.",
   "version": "1.0.0",
-  "websiteUrl": "https://openkipu.dev",
+  "websiteUrl": "https://hub.openkipu.dev",
   "repository": {
     "url": "https://github.com/OpenKipu/hub",
     "source": "github"
@@ -12,7 +12,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://openkipu.dev/mcp"
+      "url": "https://hub.openkipu.dev/mcp"
     }
   ]
 }

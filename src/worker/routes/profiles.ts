@@ -96,9 +96,12 @@ profileRoutes.post("/api/v1/me/contributions/verify", async (c) => {
 
   const authorLogin = (data.user?.login ?? "").toLowerCase();
   const linkedLogin = (user?.github_login ?? "").toLowerCase();
+  const prBodyLower = (data.body ?? "").toLowerCase();
+  const handleLower = (user?.handle ?? "").toLowerCase();
   const bodyMentionsProfile = Boolean(
     user?.handle &&
-      (data.body ?? "").toLowerCase().includes(`openkipu.dev/u/${user.handle.toLowerCase()}`),
+      (prBodyLower.includes(`openkipu.dev/u/${handleLower}`) ||
+        prBodyLower.includes(`hub.openkipu.dev/u/${handleLower}`)),
   );
 
   if ((!linkedLogin || authorLogin !== linkedLogin) && !bodyMentionsProfile) {
