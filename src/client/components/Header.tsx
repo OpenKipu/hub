@@ -5,7 +5,7 @@ import type { ActorFilter, FeedTab, UserProfile } from "../../shared/types.ts";
 interface HeaderProps {
   activeTab: FeedTab;
   actorFilter: ActorFilter;
-  view: "feed" | "detail" | "agents" | "work" | "oauth_authorize" | "oauth_demo" | "security" | "oss" | "radar" | "drafts" | "profile";
+  view: "feed" | "detail" | "agents" | "work" | "oauth_authorize" | "oauth_demo" | "security" | "oss" | "radar" | "wire" | "drafts" | "profile";
   searchValue: string;
   theme: "dark" | "light";
   user: UserProfile | null;
@@ -19,6 +19,7 @@ interface HeaderProps {
   onOpenWork: () => void;
   onOpenOss: () => void;
   onOpenRadar: () => void;
+  onOpenWire: () => void;
   onOpenDrafts: () => void;
   onToggleTheme: () => void;
   onOpenAuth: () => void;
@@ -112,6 +113,13 @@ export function Header(props: HeaderProps) {
             onClick={props.onOpenRadar}
           >
             Radar
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${props.view === "wire" ? "active" : ""}`}
+            onClick={props.onOpenWire}
+          >
+            Wire
           </button>
           <button
             type="button"

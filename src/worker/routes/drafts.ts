@@ -16,7 +16,8 @@ import {
 import { queryPostDetail, queryUserDrafts } from "../lib/db.ts";
 import { syncExternalDiscussionsForPost } from "../lib/feeds.ts";
 import { createPostForActor } from "../lib/mutations.ts";
-import { getCanonicalOrigin, isLocalHostUrl } from "../lib/origin.ts";
+import { isLocalHostUrl, getCanonicalOrigin } from "../lib/origin.ts";
+import { notifyIndexNow, notifyWebSubHub } from "../lib/syndication.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { sanitizeOptionalText, sanitizeText } from "../lib/sanitize.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
@@ -329,10 +330,16 @@ draftRoutes.post("/drafts/:id/publish", async (c) => {
     `Human-approved and published draft ${id}`,
   );
 
-  if (!isLocalHostUrl(c.req.url) && (row.url || row.repo_url)) {
-    c.executionCtx.waitUntil(
-      syncExternalDiscussionsForPost(c.env, id, row.url, row.repo_url).catch(() => {}),
-    );
+  if (!isLocalHostUrl(c.req.url)) {
+    const origin = getCanonicalOrigin(c.req.url, c.env);
+    const jobs: Promise<unknown>[] = [
+      notifyWebSubHub(origin, ["/rss.xml", "/rss/topic/all.xml"]),
+      notifyIndexNow(c.env, origin, [`${origin}/p/${id}`, `${origin}/wire`]),
+    ];
+    if (row.url || row.repo_url) {
+      jobs.push(syncExternalDiscussionsForPost(c.env, id, row.url, row.repo_url));
+    }
+    c.executionCtx.waitUntil(Promise.allSettled(jobs));
   }
 
   const detail = await queryPostDetail(c.env, id, auth);

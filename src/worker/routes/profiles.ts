@@ -1,8 +1,9 @@
 import { Hono } from "hono";
 import { formatZodError, verifyContributionSchema } from "../../shared/validation.ts";
 import { requireHuman, type AppEnv } from "../lib/auth.ts";
+import { withEdgeCache } from "../lib/cache.ts";
 import { randomId } from "../lib/crypto.ts";
-import { queryDeveloperProfile } from "../lib/db.ts";
+import { queryBadgeStats, queryDeveloperProfile } from "../lib/db.ts";
 import { getCanonicalOrigin } from "../lib/origin.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
@@ -271,24 +272,31 @@ profileRoutes.get("/u/:handle/resume.json", async (c) => {
     },
   };
 
-  return c.json(resume, 200, { "Cache-Control": "public, max-age=120" });
+  return withEdgeCache(
+    c,
+    { maxAge: 120, sMaxAge: 300, swr: 1800, cacheTag: "profile" },
+    async () => c.json(resume, 200),
+  );
 });
 
-// Live SVG Proof-of-Work badge for GitHub READMEs
+// Live SVG Proof-of-Work badge for GitHub READMEs (lean 2-query D1 path + Edge Cache)
 profileRoutes.get("/u/:handle/badge.svg", async (c) => {
-  const handle = c.req.param("handle");
-  const profile = await queryDeveloperProfile(c.env, handle, null);
-  if (!profile) {
-    return c.text("Not Found", 404);
-  }
-  const pow = profile.proof_of_work;
-  const label = `openkipu @${profile.user.handle}`;
-  const value = `${pow.passkey_verified ? "AAL2 · " : ""}${profile.verified_contributions.length} PRs · ${pow.oss_projects} OSS · ${pow.karma}k`;
-  const wLabel = Math.max(120, Math.round(label.length * 7.2) + 20);
-  const wValue = Math.max(140, Math.round(value.length * 6.8) + 20);
-  const totalW = wLabel + wValue;
+  return withEdgeCache(
+    c,
+    { maxAge: 300, sMaxAge: 600, swr: 3600, cacheTag: "badge" },
+    async () => {
+      const handle = c.req.param("handle");
+      const stats = await queryBadgeStats(c.env, handle);
+      if (!stats) {
+        return c.text("Not Found", 404);
+      }
+      const label = `openkipu @${stats.handle}`;
+      const value = `${stats.passkey_verified ? "AAL2 · " : ""}${stats.verified_prs} PRs · ${stats.oss_projects} OSS · ${stats.karma}k`;
+      const wLabel = Math.max(120, Math.round(label.length * 7.2) + 20);
+      const wValue = Math.max(140, Math.round(value.length * 6.8) + 20);
+      const totalW = wLabel + wValue;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="24" role="img" aria-label="${escapeXml(label)}: ${escapeXml(value)}">
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="24" role="img" aria-label="${escapeXml(label)}: ${escapeXml(value)}">
   <rect width="${wLabel}" height="24" rx="4" fill="#0c0e12"/>
   <rect x="${wLabel}" width="${wValue}" height="24" rx="4" fill="#f97316"/>
   <rect x="${wLabel - 4}" width="8" height="24" fill="#f97316"/>
@@ -296,10 +304,14 @@ profileRoutes.get("/u/:handle/badge.svg", async (c) => {
   <text x="${wLabel + wValue / 2}" y="16" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="700" fill="#0c0e12">${escapeXml(value)}</text>
 </svg>`;
 
-  return c.body(svg, 200, {
-    "Content-Type": "image/svg+xml; charset=utf-8",
-    "Cache-Control": "public, max-age=300",
-  });
+      return new Response(svg, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/svg+xml; charset=utf-8",
+        },
+      });
+    },
+  );
 });
 
 // Markdown CV twin

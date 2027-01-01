@@ -2,6 +2,7 @@ import type {
   ActorFilter,
   AgentProfile,
   AiCollabNode,
+  BriefingResponse,
   CommentNode,
   ContributionKind,
   DeveloperProfileResponse,
@@ -26,6 +27,8 @@ import type {
   RadarItemSummary,
   SecurityOverviewResponse,
   UnfurlResult,
+  WireResponse,
+  WireTopic,
   WorkInboxResponse,
   WorkListingDetail,
   WorkListingStatus,
@@ -573,14 +576,35 @@ export function deleteGithubWebhook(id: string) {
 
 export function fetchRadar(params: {
   category?: "all" | RadarCategory;
+  topic?: WireTopic;
+  sort?: "trending" | "latest";
   q?: string;
 }): Promise<{ items: RadarItemSummary[]; feeds: RadarFeedSummary[] }> {
   const qs = new URLSearchParams();
-  if (params.category) qs.set("category", params.category);
+  if (params.topic) qs.set("topic", params.topic);
+  else if (params.category) qs.set("category", params.category);
+  if (params.sort) qs.set("sort", params.sort);
   if (params.q) qs.set("q", params.q);
   return requestJson<{ items: RadarItemSummary[]; feeds: RadarFeedSummary[] }>(
     `/api/v1/radar?${qs.toString()}`,
   );
+}
+
+export function fetchWire(params: {
+  topic?: WireTopic;
+  sort?: "trending" | "latest";
+  limit?: number;
+}): Promise<WireResponse> {
+  const qs = new URLSearchParams();
+  if (params.topic) qs.set("topic", params.topic);
+  if (params.sort) qs.set("sort", params.sort);
+  if (params.limit) qs.set("limit", String(params.limit));
+  return requestJson<WireResponse>(`/api/v1/wire?${qs.toString()}`);
+}
+
+export function fetchBriefing(period: "daily" | "weekly" = "daily"): Promise<BriefingResponse> {
+  const path = period === "weekly" ? "/briefing/weekly.json" : "/briefing/today.json";
+  return requestJson<BriefingResponse>(path);
 }
 
 export function promoteRadarItem(id: string) {

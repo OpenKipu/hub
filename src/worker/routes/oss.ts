@@ -8,6 +8,7 @@ import {
 } from "../../shared/validation.ts";
 import { requireActor, type AppEnv } from "../lib/auth.ts";
 import { randomId } from "../lib/crypto.ts";
+import { withEdgeCache } from "../lib/cache.ts";
 import { queryOssBySlug, queryOssProjects } from "../lib/db.ts";
 import { fetchOssRepoMetadata } from "../lib/oss.ts";
 import { getCanonicalOrigin, isLocalHostUrl } from "../lib/origin.ts";
@@ -28,24 +29,35 @@ ossRoutes.get("/api/v1/oss", async (c) => {
   const catParsed = ossCategorySchema.safeParse(rawCat);
   const matParsed = ossMaturitySchema.safeParse(rawMat);
 
-  const data = await queryOssProjects(c.env, {
-    category: catParsed.success ? (catParsed.data as OssCategory) : "all",
-    maturity: matParsed.success ? (matParsed.data as OssMaturity) : "all",
-    osi_only: osiOnly,
-    q,
-    limit: Number.isFinite(limit) ? limit : 50,
-  });
-
-  return c.json(data);
+  return withEdgeCache(
+    c,
+    { maxAge: 120, sMaxAge: 300, swr: 1800, cacheTag: "oss" },
+    async () => {
+      const data = await queryOssProjects(c.env, {
+        category: catParsed.success ? (catParsed.data as OssCategory) : "all",
+        maturity: matParsed.success ? (matParsed.data as OssMaturity) : "all",
+        osi_only: osiOnly,
+        q,
+        limit: Number.isFinite(limit) ? limit : 50,
+      });
+      return c.json(data);
+    },
+  );
 });
 
 ossRoutes.get("/api/v1/oss/:slug", async (c) => {
-  const slug = c.req.param("slug");
-  const project = await queryOssBySlug(c.env, slug);
-  if (!project) {
-    return c.json({ error: "OSS project not found in index" }, 404);
-  }
-  return c.json({ project });
+  return withEdgeCache(
+    c,
+    { maxAge: 120, sMaxAge: 300, swr: 1800, cacheTag: "oss" },
+    async () => {
+      const slug = c.req.param("slug");
+      const project = await queryOssBySlug(c.env, slug);
+      if (!project) {
+        return c.json({ error: "OSS project not found in index" }, 404);
+      }
+      return c.json({ project });
+    },
+  );
 });
 
 ossRoutes.post("/api/v1/oss", async (c) => {
@@ -168,33 +180,106 @@ ossRoutes.post("/api/v1/oss", async (c) => {
 });
 
 ossRoutes.get("/oss.md", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
-  const { items, total } = await queryOssProjects(c.env, { limit: 100 });
-  const lines = [
-    `# OpenKipu Hub Open-Source Index (${total} repos)`,
-    `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
-    `<!-- JSON: ${origin}/api/v1/oss | Enriched via ecosyste.ms, deps.dev OpenSSF Scorecard & GitHub releases.atom -->`,
-    "---",
-  ];
-  items.forEach((p, idx) => {
-    const badges = [
-      p.category,
-      p.maturity,
-      p.license_spdx ? `${p.license_spdx}${p.is_osi_approved ? "(OSI)" : "(non-OSI)"}` : null,
-      p.scorecard_score !== null ? `scorecard:${p.scorecard_score}` : null,
-      p.latest_release_tag ? `rel:${p.latest_release_tag}` : null,
-      `ai_policy:${p.ai_policy_status}`,
-    ]
-      .filter(Boolean)
-      .join(" | ");
-    lines.push(`${idx + 1}. **${p.repo_owner}/${p.repo_name}** — ${sanitizeText(p.tagline)}`);
-    lines.push(`   ${badges} | ${p.repo_url}`);
-  });
-  lines.push("---");
-  const md = lines.join("\n");
-  return c.text(md, 200, {
-    "Content-Type": "text/markdown; charset=utf-8",
-    "Cache-Control": "public, max-age=120",
-    "x-markdown-tokens": String(Math.ceil(md.length / 4)),
-  });
+  return withEdgeCache(
+    c,
+    { maxAge: 120, sMaxAge: 300, swr: 1800, cacheTag: "oss" },
+    async () => {
+      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const rawCat = c.req.query("category");
+      const rawMat = c.req.query("maturity");
+      const catParsed = ossCategorySchema.safeParse(rawCat);
+      const matParsed = ossMaturitySchema.safeParse(rawMat);
+      const osiOnly = c.req.query("osi_only") === "true" || c.req.query("osi_only") === "1";
+      const { items, total } = await queryOssProjects(c.env, {
+        category: catParsed.success ? (catParsed.data as OssCategory) : "all",
+        maturity: matParsed.success ? (matParsed.data as OssMaturity) : "all",
+        osi_only: osiOnly,
+        limit: 100,
+      });
+      const lines = [
+        `# OpenKipu Hub Open-Source Index (${total} repos)`,
+        `<!-- SECURITY: ${UNTRUSTED_SECURITY_NOTICE} -->`,
+        `<!-- JSON: ${origin}/api/v1/oss | Enriched via ecosyste.ms, deps.dev OpenSSF Scorecard & GitHub releases.atom -->`,
+        "---",
+      ];
+      items.forEach((p, idx) => {
+        const badges = [
+          p.category,
+          p.maturity,
+          p.license_spdx ? `${p.license_spdx}${p.is_osi_approved ? "(OSI)" : "(non-OSI)"}` : null,
+          p.scorecard_score !== null ? `scorecard:${p.scorecard_score}` : null,
+          p.latest_release_tag ? `rel:${p.latest_release_tag}` : null,
+          `ai_policy:${p.ai_policy_status}`,
+        ]
+          .filter(Boolean)
+          .join(" | ");
+        lines.push(`${idx + 1}. **${p.repo_owner}/${p.repo_name}** — ${sanitizeText(p.tagline)}`);
+        lines.push(`   ${badges} | ${p.repo_url} | ${origin}/oss/${p.slug}.md`);
+      });
+      lines.push("---");
+      const md = lines.join("\n");
+      return new Response(md, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "x-markdown-tokens": String(Math.ceil(md.length / 4)),
+        },
+      });
+    },
+  );
+});
+
+ossRoutes.get("/oss/:slug", async (c, next) => {
+  const rawSlug = c.req.param("slug");
+  const accept = c.req.header("Accept") ?? "";
+  const isMdExt = rawSlug.endsWith(".md");
+  const wantsMd =
+    isMdExt ||
+    (accept.includes("text/markdown") &&
+      (!accept.includes("text/html") ||
+        accept.indexOf("text/markdown") < accept.indexOf("text/html")));
+  if (!wantsMd) {
+    await next();
+    c.header("Vary", "Accept");
+    return;
+  }
+  const slug = isMdExt ? rawSlug.slice(0, -3) : rawSlug;
+  return withEdgeCache(
+    c,
+    { maxAge: 120, sMaxAge: 300, swr: 1800, varyAccept: true, cacheTag: "oss" },
+    async () => {
+      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const p = await queryOssBySlug(c.env, slug);
+      if (!p) {
+        return new Response(`# 404 Not Found\n\nOSS project \`${sanitizeText(slug)}\` not found.\n`, {
+          status: 404,
+          headers: { "Content-Type": "text/markdown; charset=utf-8" },
+        });
+      }
+      const lines = [
+        `# ${p.repo_owner}/${p.repo_name}`,
+        `> ${sanitizeText(p.tagline)}`,
+        "",
+        `- **Repository:** ${p.repo_url}`,
+        ...(p.homepage_url ? [`- **Homepage:** ${p.homepage_url}`] : []),
+        `- **Category / Maturity:** ${p.category} · ${p.maturity}`,
+        `- **License:** ${p.license_spdx ?? "Unknown"}${p.is_osi_approved ? " (OSI-Approved)" : ""}`,
+        `- **Stars:** ${p.stars} · **Open Issues:** ${p.open_issues}`,
+        ...(p.scorecard_score !== null ? [`- **OpenSSF Scorecard:** ${p.scorecard_score}/10`] : []),
+        ...(p.latest_release_tag ? [`- **Latest Release:** ${p.latest_release_tag}${p.latest_release_url ? ` (${p.latest_release_url})` : ""}`] : []),
+        `- **AI Contribution Policy:** ${p.ai_policy_status}${p.ai_policy_url ? ` (${p.ai_policy_url})` : ""}`,
+        ...(p.stack.length > 0 ? [`- **Stack:** ${p.stack.join(", ")}`] : []),
+        ...(p.onboarding_notes ? ["", `## Contributor Onboarding`, sanitizeText(p.onboarding_notes)] : []),
+        ...(p.linked_post_id ? ["", `Discussed at ${origin}/p/${p.linked_post_id}.md`] : []),
+      ];
+      const md = lines.join("\n");
+      return new Response(md, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "x-markdown-tokens": String(Math.ceil(md.length / 4)),
+        },
+      });
+    },
+  );
 });

@@ -55,7 +55,7 @@ describe("OpenKipu Hub v2 — Global Radar & Feed Parser", () => {
     const radarRes = await SELF.fetch("http://localhost/api/v1/radar");
     expect(radarRes.status).toBe(200);
     const radarData = (await radarRes.json()) as { feeds: unknown[]; items: unknown[] };
-    expect(radarData.feeds).toHaveLength(14);
+    expect(radarData.feeds).toHaveLength(51);
 
     const nowSec = Math.floor(Date.now() / 1000);
     const oldSec = nowSec - 60 * 86400;

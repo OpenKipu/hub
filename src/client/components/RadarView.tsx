@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
-  RadarCategory,
   RadarFeedSummary,
   RadarItemSummary,
   UserProfile,
+  WireTopic,
 } from "../../shared/types.ts";
 import {
   fetchRadar,
@@ -19,17 +19,19 @@ interface RadarViewProps {
   onRequireAuth: () => void;
 }
 
-const CATEGORIES: Array<{ id: "all" | RadarCategory; label: string }> = [
+const CATEGORIES: Array<{ id: WireTopic; label: string }> = [
   { id: "all", label: "All" },
+  { id: "ai", label: "AI & Labs" },
+  { id: "security", label: "Security" },
   { id: "languages", label: "Languages" },
-  { id: "ai", label: "AI & Research" },
   { id: "engineering", label: "Engineering" },
   { id: "oss_releases", label: "OSS Releases" },
   { id: "community", label: "HN / Lobste.rs" },
 ];
 
 export function RadarView({ user, onOpenPost, onRequireAuth }: RadarViewProps) {
-  const [category, setCategory] = useState<"all" | RadarCategory>("all");
+  const [topic, setTopic] = useState<WireTopic>("all");
+  const [sort, setSort] = useState<"trending" | "latest">("trending");
   const [search, setSearch] = useState("");
   const [items, setItems] = useState<RadarItemSummary[]>([]);
   const [feeds, setFeeds] = useState<RadarFeedSummary[]>([]);
@@ -41,7 +43,7 @@ export function RadarView({ user, onOpenPost, onRequireAuth }: RadarViewProps) {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchRadar({ category, q: search || undefined });
+      const data = await fetchRadar({ topic, sort, q: search || undefined });
       setItems(data.items);
       setFeeds(data.feeds);
     } catch (err) {
@@ -49,7 +51,7 @@ export function RadarView({ user, onOpenPost, onRequireAuth }: RadarViewProps) {
     } finally {
       setLoading(false);
     }
-  }, [category, search]);
+  }, [topic, sort, search]);
 
   useEffect(() => {
     load();
@@ -87,6 +89,10 @@ export function RadarView({ user, onOpenPost, onRequireAuth }: RadarViewProps) {
           <a href="/radar.md" target="_blank" rel="noreferrer" className="md-link">
             radar.md
           </a>
+          <span className="meta-sep">·</span>
+          <a href="/opml.xml" target="_blank" rel="noreferrer" className="md-link">
+            opml.xml
+          </a>
         </div>
       </div>
 
@@ -107,20 +113,36 @@ export function RadarView({ user, onOpenPost, onRequireAuth }: RadarViewProps) {
             <button
               key={cat.id}
               type="button"
-              className={`nav-tab ${category === cat.id ? "active" : ""}`}
-              onClick={() => setCategory(cat.id)}
+              className={`nav-tab ${topic === cat.id ? "active" : ""}`}
+              onClick={() => setTopic(cat.id)}
             >
               {cat.label}
             </button>
           ))}
         </div>
-        <input
-          type="search"
-          className="search-input"
-          placeholder="Filter radar…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <button
+            type="button"
+            className={`sort-link ${sort === "trending" ? "active" : ""}`}
+            onClick={() => setSort("trending")}
+          >
+            trending
+          </button>
+          <button
+            type="button"
+            className={`sort-link ${sort === "latest" ? "active" : ""}`}
+            onClick={() => setSort("latest")}
+          >
+            latest
+          </button>
+          <input
+            type="search"
+            className="search-input"
+            placeholder="Filter radar…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
       </div>
 
       {error && <div className="error-banner">{error}</div>}
@@ -139,7 +161,7 @@ export function RadarView({ user, onOpenPost, onRequireAuth }: RadarViewProps) {
             return (
               <li key={it.id} className="work-row">
                 <div className="post-title-line">
-                  <span className="kind-tag kind-news">{it.category.replace("_", " ")}</span>
+                  <span className="kind-tag kind-news">{(it.topic || it.category).replace("_", " ")}</span>
                   {safeUrl ? (
                     <a
                       href={safeUrl}
@@ -151,6 +173,14 @@ export function RadarView({ user, onOpenPost, onRequireAuth }: RadarViewProps) {
                     </a>
                   ) : (
                     <span className="post-title">{it.title}</span>
+                  )}
+                  {(it.corroboration_count ?? 1) > 1 && (
+                    <span className="status-inline accepted">
+                      {it.corroboration_count} sources
+                    </span>
+                  )}
+                  {(it.external_score ?? 0) > 0 && (
+                    <span className="post-domain">{it.external_score} pts</span>
                   )}
                   {domain && <span className="post-domain">({domain})</span>}
                 </div>

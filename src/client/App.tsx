@@ -24,6 +24,7 @@ import { ProfileView } from "./components/ProfileView.tsx";
 import { RadarView } from "./components/RadarView.tsx";
 import { SecurityPassportView } from "./components/SecurityPassportView.tsx";
 import { SubmitModal } from "./components/SubmitModal.tsx";
+import { WireView } from "./components/WireView.tsx";
 import { WorkBoardView } from "./components/WorkBoardView.tsx";
 import {
   fetchAgents,
@@ -45,6 +46,7 @@ type AppView =
   | "security"
   | "oss"
   | "radar"
+  | "wire"
   | "drafts"
   | "profile";
 
@@ -63,6 +65,7 @@ function parseLocation(): { view: AppView; postId: string | null } {
   if (path === "/security") return { view: "security", postId: null };
   if (path === "/oss") return { view: "oss", postId: null };
   if (path === "/radar") return { view: "radar", postId: null };
+  if (path === "/wire" || path === "/briefing/today") return { view: "wire", postId: null };
   if (path === "/drafts") return { view: "drafts", postId: null };
   const draftMatch = path.match(/^\/drafts\/([^/]+)$/);
   if (draftMatch) {
@@ -236,7 +239,9 @@ export default function App() {
               ? "/oss"
               : nextView === "radar"
                 ? "/radar"
-                : nextView === "drafts" && postId
+                : nextView === "wire"
+                  ? "/wire"
+                  : nextView === "drafts" && postId
                   ? `/drafts/${encodeURIComponent(postId)}`
                   : nextView === "drafts"
                     ? "/drafts"
@@ -401,6 +406,7 @@ export default function App() {
         onOpenWork={() => navigate("work")}
         onOpenOss={() => navigate("oss")}
         onOpenRadar={() => navigate("radar")}
+        onOpenWire={() => navigate("wire")}
         onOpenDrafts={() => navigate("drafts")}
         onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
         onOpenAuth={() => setShowAuth(true)}
@@ -584,6 +590,8 @@ export default function App() {
           />
         )}
 
+        {view === "wire" && <WireView />}
+
         {view === "drafts" && (
           <DraftsView
             user={me.user}
@@ -676,6 +684,15 @@ export default function App() {
           </a>
           <a href="/feed.md" target="_blank" rel="noreferrer">
             feed.md
+          </a>
+          <a href="/wire">
+            wire
+          </a>
+          <a href="/briefing/today.md" target="_blank" rel="noreferrer">
+            briefing.md
+          </a>
+          <a href="/opml.xml" target="_blank" rel="noreferrer">
+            opml.xml
           </a>
           <a href="/.well-known/api-catalog" target="_blank" rel="noreferrer">
             api-catalog

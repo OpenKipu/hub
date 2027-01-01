@@ -31,9 +31,11 @@ import type {
   RadarCategory,
   RadarFeedSummary,
   RadarItemSummary,
+  RadarSightingSummary,
   ReviewVerdict,
   UserProfile,
   VerifiedContributionNode,
+  WireTopic,
   WorkAiPolicy,
   WorkInboxResponse,
   WorkListingDetail,
@@ -947,33 +949,72 @@ export async function queryUserDrafts(
 
 export async function queryRadarItems(
   env: Env,
-  params: { category?: "all" | RadarCategory; q?: string; limit?: number },
+  params: {
+    category?: "all" | RadarCategory;
+    topic?: WireTopic;
+    sort?: "trending" | "latest";
+    since?: number;
+    minCorroboration?: number;
+    q?: string;
+    limit?: number;
+  },
 ): Promise<{ items: RadarItemSummary[]; feeds: RadarFeedSummary[] }> {
   const where: string[] = [];
   const binds: (string | number)[] = [];
-  if (params.category && params.category !== "all") {
+
+  if (params.topic && params.topic !== "all") {
+    if (params.topic === "security") {
+      where.push(`(topic = 'security' OR LOWER(tags) LIKE '%"security"%')`);
+    } else {
+      where.push(`(category = ? OR topic = ?)`);
+      binds.push(params.topic, params.topic);
+    }
+  } else if (params.category && params.category !== "all") {
     where.push(`category = ?`);
     binds.push(params.category);
   }
+
+  if (params.since && Number.isFinite(params.since) && params.since > 0) {
+    where.push(`published_at >= ?`);
+    binds.push(Math.floor(params.since));
+  }
+
+  if (params.minCorroboration && params.minCorroboration > 1) {
+    where.push(`corroboration_count >= ?`);
+    binds.push(Math.floor(params.minCorroboration));
+  }
+
   if (params.q && params.q.trim().length > 0) {
     const like = `%${escapeLike(params.q.trim().toLowerCase())}%`;
-    where.push(`(LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(summary) LIKE ? ESCAPE '\\' OR LOWER(source_name) LIKE ? ESCAPE '\\')`);
-    binds.push(like, like, like);
+    where.push(
+      `(LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(summary) LIKE ? ESCAPE '\\' OR LOWER(source_name) LIKE ? ESCAPE '\\' OR LOWER(tags) LIKE ? ESCAPE '\\')`,
+    );
+    binds.push(like, like, like, like);
   }
-  const limit = Math.min(Math.max(params.limit ?? 50, 1), 100);
+
+  const limit = Math.min(Math.max(params.limit ?? 50, 1), 150);
+  const scanLimit = params.sort === "trending" ? Math.min(200, Math.max(limit * 3, 60)) : limit;
   const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  const orderSql =
+    params.sort === "trending"
+      ? `ORDER BY signal_score DESC, published_at DESC`
+      : params.since && params.since > 0
+        ? `ORDER BY published_at ASC`
+        : `ORDER BY published_at DESC`;
 
   const [itemRows, feedRows] = await Promise.all([
     env.DB.prepare(
-      `SELECT id, feed_id, source_name, category, title, url, normalized_url, summary, tags, published_at, promoted_post_id
-       FROM radar_items ${whereSql} ORDER BY published_at DESC LIMIT ?`,
+      `SELECT id, feed_id, source_name, category, topic, title, url, normalized_url, summary, tags,
+              published_at, promoted_post_id, corroboration_count, external_score, discussion_urls, signal_score
+       FROM radar_items ${whereSql} ${orderSql} LIMIT ?`,
     )
-      .bind(...binds, limit)
+      .bind(...binds, scanLimit)
       .all<{
         id: string;
         feed_id: string;
         source_name: string;
         category: RadarCategory;
+        topic: string;
         title: string;
         url: string;
         normalized_url: string;
@@ -981,19 +1022,145 @@ export async function queryRadarItems(
         tags: string;
         published_at: number;
         promoted_post_id: string | null;
+        corroboration_count: number;
+        external_score: number;
+        discussion_urls: string;
+        signal_score: number;
       }>(),
     env.DB.prepare(
-      `SELECT id, name, feed_url, site_url, category, last_polled_at, last_error
-       FROM radar_feeds WHERE enabled = 1 ORDER BY category ASC, name ASC`,
+      `SELECT id, name, feed_url, site_url, category, topic, last_polled_at, last_error
+       FROM radar_feeds WHERE enabled = 1 ORDER BY topic ASC, category ASC, name ASC`,
     ).all<RadarFeedSummary>(),
   ]);
 
+  const rawItems = itemRows.results ?? [];
+  const sightingsMap = new Map<string, RadarSightingSummary[]>();
+  if (rawItems.length > 0) {
+    const ids = rawItems.map((r) => r.id);
+    const placeholders = ids.map(() => "?").join(", ");
+    const sightRows = await env.DB.prepare(
+      `SELECT radar_item_id, source_name, discussion_url, score, seen_at
+       FROM radar_sightings
+       WHERE radar_item_id IN (${placeholders})
+       ORDER BY seen_at ASC`,
+    )
+      .bind(...ids)
+      .all<{
+        radar_item_id: string;
+        source_name: string;
+        discussion_url: string | null;
+        score: number;
+        seen_at: number;
+      }>();
+    for (const sr of sightRows.results ?? []) {
+      const list = sightingsMap.get(sr.radar_item_id) ?? [];
+      list.push({
+        source_name: sr.source_name,
+        discussion_url: sr.discussion_url,
+        score: sr.score,
+        seen_at: sr.seen_at,
+      });
+      sightingsMap.set(sr.radar_item_id, list);
+    }
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  let items: RadarItemSummary[] = rawItems.map((r) => ({
+    id: r.id,
+    feed_id: r.feed_id,
+    source_name: r.source_name,
+    category: r.category,
+    topic: r.topic || r.category,
+    title: r.title,
+    url: r.url,
+    normalized_url: r.normalized_url,
+    summary: r.summary,
+    tags: parseJsonArray(r.tags),
+    published_at: r.published_at,
+    promoted_post_id: r.promoted_post_id,
+    corroboration_count: r.corroboration_count ?? 1,
+    external_score: r.external_score ?? 0,
+    discussion_urls: parseJsonArray(r.discussion_urls),
+    signal_score: r.signal_score ?? 10,
+    sightings: sightingsMap.get(r.id) ?? [],
+  }));
+
+  if (params.sort === "trending") {
+    items = items
+      .map((it) => {
+        const ageHours = Math.max(0.5, (nowSec - it.published_at) / 3600);
+        const rank = (it.signal_score ?? 10) / Math.pow(ageHours + 4, 1.15);
+        return { it, rank };
+      })
+      .sort((a, b) => b.rank - a.rank)
+      .slice(0, limit)
+      .map((x) => x.it);
+  }
+
   return {
-    items: (itemRows.results ?? []).map((r) => ({
-      ...r,
-      tags: parseJsonArray(r.tags),
-    })),
+    items,
     feeds: feedRows.results ?? [],
+  };
+}
+
+export async function queryBadgeStats(
+  env: Env,
+  handle: string,
+): Promise<{
+  handle: string;
+  karma: number;
+  passkey_verified: boolean;
+  oss_projects: number;
+  verified_prs: number;
+} | null> {
+  const user = await env.DB.prepare(
+    `SELECT id, handle, karma FROM users WHERE handle = ? LIMIT 1`,
+  )
+    .bind(handle.toLowerCase())
+    .first<{ id: string; handle: string; karma: number }>();
+  if (!user) return null;
+
+  const stats = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM passkeys WHERE user_id = ?) AS pk_cnt,
+       (SELECT COUNT(*) FROM posts WHERE author_user_id = ? AND kind = 'build' AND status = 'published') AS oss_cnt,
+       (SELECT COUNT(*) FROM verified_contributions WHERE user_id = ?) AS pr_cnt`,
+  )
+    .bind(user.id, user.id, user.id)
+    .first<{ pk_cnt: number; oss_cnt: number; pr_cnt: number }>();
+
+  return {
+    handle: user.handle,
+    karma: user.karma,
+    passkey_verified: (stats?.pk_cnt ?? 0) > 0,
+    oss_projects: stats?.oss_cnt ?? 0,
+    verified_prs: stats?.pr_cnt ?? 0,
+  };
+}
+
+export async function searchEcosystem(
+  env: Env,
+  q: string,
+  limit = 10,
+): Promise<{
+  posts: PostSummary[];
+  radar: RadarItemSummary[];
+  oss: OssProjectSummary[];
+}> {
+  const clean = q.trim();
+  const capped = Math.min(Math.max(limit, 1), 25);
+  if (!clean) {
+    return { posts: [], radar: [], oss: [] };
+  }
+  const [feed, radar, oss] = await Promise.all([
+    queryFeed(env, { q: clean, limit: capped }, null),
+    queryRadarItems(env, { q: clean, sort: "trending", limit: capped }),
+    queryOssProjects(env, { q: clean, limit: capped }),
+  ]);
+  return {
+    posts: feed.items,
+    radar: radar.items,
+    oss: oss.items,
   };
 }
 

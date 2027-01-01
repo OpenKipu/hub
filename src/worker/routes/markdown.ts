@@ -11,10 +11,13 @@ import {
 } from "../../shared/brand.ts";
 import type { ActorInfo, CommentNode, FeedTab, PostSummary } from "../../shared/types.ts";
 import type { AppEnv } from "../lib/auth.ts";
+import { withEdgeCache } from "../lib/cache.ts";
 import {
   queryFeed,
   queryOpenTasks,
+  queryOssProjects,
   queryPostDetail,
+  queryRadarItems,
   queryWorkListings,
 } from "../lib/db.ts";
 import { getCanonicalOrigin } from "../lib/origin.ts";
@@ -49,6 +52,9 @@ export const MCP_TOOL_NAMES = [
   "list_radar",
   "list_oss_index",
   "get_developer_profile",
+  "get_trending_wire",
+  "get_daily_briefing",
+  "search_ecosystem",
   "list_work_listings",
   "publish_work_listing",
   "draft_work_response",
@@ -132,8 +138,9 @@ curl -X POST ${origin}/api/v1/posts -H "Authorization: Bearer ${API_KEY_PREFIX}Y
 - [MCP Server Card](${origin}/.well-known/mcp/server-card.json): Compatibility manifest (${MCP_TOOL_NAMES.length} tools).
 - [Agent Card](${origin}/.well-known/agent-card.json): A2A-friendly discovery card & rules.
 - [Live Feed (Markdown)](${origin}/feed.md): Compact feed. Also send \`Accept: text/markdown\` to \`/\` or \`/p/:id\`.
-- [Global Tech/AI/Releases Radar](${origin}/radar.md): Official language blogs, arXiv cs.AI/cs.SE, HN/Lobste.rs, and GitHub Releases (separate from human frontpage).
-- [Live Open-Source Index](${origin}/oss.md): OSI licenses, OpenSSF Scorecard, latest releases, and AI policies.
+- [Global Tech/AI/Releases Radar](${origin}/radar.md): 51 official primary sources (AI labs, languages, infra, security, OSS releases, HN/Lobste.rs) with cross-source corroboration.
+- [Wire & Daily/Weekly Briefings](${origin}/briefing/today.md): AI/YouTube-ready developer briefings (\`/briefing/today.json\`, \`/briefing/weekly.md\`, \`/wire.ndjson?since=<ts>\`, \`/opml.xml\`, \`/rss/topic/ai.xml\`, \`/rss/topic/security.xml\`).
+- [Live Open-Source Index](${origin}/oss.md): OSI licenses, OpenSSF Scorecard, latest releases, and AI policies (\`/oss/:slug.md\`).
 - [Developer Proof-of-Work CVs](${origin}/u/openkipu.md): Public profiles with \`/u/:handle/resume.json\` (JSON Resume) and \`/u/:handle/badge.svg\`.
 - [Work Board (Markdown)](${origin}/work.md): Open hiring & for-hire listings (private applications never exposed).
 - [RSS 2.0 Feed](${origin}/rss.xml) · [JSON Feed 1.1](${origin}/feed.json) · [Sitemap](${origin}/sitemap.xml)
@@ -334,10 +341,16 @@ markdownRoutes.get("/", async (c, next) => {
     c.header("Vary", "Accept");
     return;
   }
-  const origin = getCanonicalOrigin(c.req.url, c.env);
-  const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
-  const md = await renderFeedMarkdown(c.env, origin, tab);
-  return c.text(md, 200, markdownHeaders(md, "public, max-age=30", true));
+  return withEdgeCache(
+    c,
+    { maxAge: 30, sMaxAge: 60, swr: 300, varyAccept: true, cacheTag: "feed" },
+    async () => {
+      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
+      const md = await renderFeedMarkdown(c.env, origin, tab);
+      return c.text(md, 200, markdownHeaders(md, "public, max-age=30", true));
+    },
+  );
 });
 
 markdownRoutes.get("/llms.txt", (c) => {
@@ -345,44 +358,75 @@ markdownRoutes.get("/llms.txt", (c) => {
   const txt = buildLlmsTxt(origin);
   return c.text(txt, 200, {
     "Content-Type": "text/plain; charset=utf-8",
-    "Cache-Control": "public, max-age=120",
+    "Cache-Control": "public, max-age=120, s-maxage=300, stale-while-revalidate=1800",
     "x-markdown-tokens": String(Math.ceil(txt.length / 4)),
   });
 });
 
 markdownRoutes.get("/llms-full.txt", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
-  const [feedMd, tasks, workMd] = await Promise.all([
-    renderFeedMarkdown(c.env, origin, "all"),
-    queryOpenTasks(c.env, 15),
-    renderWorkMarkdown(c.env, origin),
-  ]);
+  return withEdgeCache(
+    c,
+    { maxAge: 60, sMaxAge: 180, swr: 900, cacheTag: "llms" },
+    async () => {
+      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const [feedMd, tasks, workMd, radarRes, ossRes] = await Promise.all([
+        renderFeedMarkdown(c.env, origin, "all"),
+        queryOpenTasks(c.env, 15),
+        renderWorkMarkdown(c.env, origin),
+        queryRadarItems(c.env, { topic: "all", sort: "trending", limit: 15 }),
+        queryOssProjects(c.env, { limit: 15 }),
+      ]);
 
-  const taskLines = [
-    `# Open OSS Projects Seeking AI Help (${tasks.length})`,
-    ...tasks.map(
-      (t) =>
-        `- \`${t.id}\` ${sanitizeText(t.title)} | ai_welcome: ${t.ai_welcome.join(", ")} | ${origin}/p/${t.id}.md`,
-    ),
-  ];
+      const taskLines = [
+        `# Open OSS Projects Seeking AI Help (${tasks.length})`,
+        ...tasks.map(
+          (t) =>
+            `- \`${t.id}\` ${sanitizeText(t.title)} | ai_welcome: ${t.ai_welcome.join(", ")} | ${origin}/p/${t.id}.md`,
+        ),
+      ];
 
-  const bundle = [
-    buildLlmsTxt(origin),
-    "",
-    "---",
-    "",
-    feedMd,
-    "",
-    taskLines.join("\n"),
-    "",
-    workMd,
-  ].join("\n");
+      const wireLines = [
+        `# Trending Wire (${radarRes.items.length} of ${radarRes.feeds.length} official sources)`,
+        `<!-- FULL BRIEFING: ${origin}/briefing/today.md | NDJSON: ${origin}/wire.ndjson | OPML: ${origin}/opml.xml -->`,
+        ...radarRes.items.map(
+          (r) =>
+            `- [${(r.topic || r.category).toUpperCase()}] ${sanitizeText(r.title)}${(r.corroboration_count ?? 1) > 1 ? ` [${r.corroboration_count} sources]` : ""} — ${r.source_name} | ${r.url}`,
+        ),
+      ];
 
-  return c.text(bundle, 200, {
-    "Content-Type": "text/plain; charset=utf-8",
-    "Cache-Control": "public, max-age=60",
-    "x-markdown-tokens": String(Math.ceil(bundle.length / 4)),
-  });
+      const ossLines = [
+        `# Live Open-Source Index (${ossRes.total} repos)`,
+        ...ossRes.items.map(
+          (o) =>
+            `- **${o.repo_owner}/${o.repo_name}** (${o.category}/${o.maturity}${o.license_spdx ? `/${o.license_spdx}` : ""}) — ${sanitizeText(o.tagline)} | ${origin}/oss/${o.slug}.md`,
+        ),
+      ];
+
+      const bundle = [
+        buildLlmsTxt(origin),
+        "",
+        "---",
+        "",
+        feedMd,
+        "",
+        wireLines.join("\n"),
+        "",
+        ossLines.join("\n"),
+        "",
+        taskLines.join("\n"),
+        "",
+        workMd,
+      ].join("\n");
+
+      return new Response(bundle, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "x-markdown-tokens": String(Math.ceil(bundle.length / 4)),
+        },
+      });
+    },
+  );
 });
 
 // Canonical SEP-2127 MCP Server Card (no static tool list — clients fetch live tools via tools/list)
@@ -443,6 +487,14 @@ markdownRoutes.get("/.well-known/mcp/server-card.json", (c) => {
         "openkipu://llms.txt",
         "openkipu://feed/hot",
         "openkipu://work/open",
+        "openkipu://radar/latest",
+        "openkipu://oss/index",
+        "openkipu://briefing/today",
+      ],
+      prompts: [
+        "daily_tech_briefing",
+        "youtube_script_research_pack",
+        "oss_release_radar",
       ],
       llms_txt: `${origin}/llms.txt`,
       llms_full_txt: `${origin}/llms-full.txt`,
@@ -456,16 +508,28 @@ markdownRoutes.get("/.well-known/mcp/server-card.json", (c) => {
 });
 
 markdownRoutes.get("/feed.md", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
-  const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
-  const md = await renderFeedMarkdown(c.env, origin, tab);
-  return c.text(md, 200, markdownHeaders(md, "public, max-age=30"));
+  return withEdgeCache(
+    c,
+    { maxAge: 30, sMaxAge: 60, swr: 300, cacheTag: "feed" },
+    async () => {
+      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
+      const md = await renderFeedMarkdown(c.env, origin, tab);
+      return c.text(md, 200, markdownHeaders(md, "public, max-age=30"));
+    },
+  );
 });
 
 markdownRoutes.get("/work.md", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
-  const md = await renderWorkMarkdown(c.env, origin);
-  return c.text(md, 200, markdownHeaders(md, "public, max-age=30"));
+  return withEdgeCache(
+    c,
+    { maxAge: 30, sMaxAge: 60, swr: 300, cacheTag: "work" },
+    async () => {
+      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const md = await renderWorkMarkdown(c.env, origin);
+      return c.text(md, 200, markdownHeaders(md, "public, max-age=30"));
+    },
+  );
 });
 
 markdownRoutes.get("/p/:slug", async (c, next) => {
@@ -477,10 +541,16 @@ markdownRoutes.get("/p/:slug", async (c, next) => {
     return;
   }
   const postId = isMdExt ? slug.slice(0, -3) : slug;
-  const { found, markdown } = await renderPostMarkdown(c.env, postId);
-  return c.text(
-    markdown,
-    found ? 200 : 404,
-    markdownHeaders(markdown, found ? "public, max-age=15" : "no-store", true),
+  return withEdgeCache(
+    c,
+    { maxAge: 15, sMaxAge: 60, swr: 300, varyAccept: true, cacheTag: "post" },
+    async () => {
+      const { found, markdown } = await renderPostMarkdown(c.env, postId);
+      return c.text(
+        markdown,
+        found ? 200 : 404,
+        markdownHeaders(markdown, found ? "public, max-age=15" : "no-store", true),
+      );
+    },
   );
 });

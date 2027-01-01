@@ -384,6 +384,21 @@ export interface UnfurlResult {
 }
 
 export type RadarCategory = "languages" | "ai" | "engineering" | "oss_releases" | "community";
+export type WireTopic =
+  | "all"
+  | "ai"
+  | "languages"
+  | "engineering"
+  | "security"
+  | "oss_releases"
+  | "community";
+
+export interface RadarSightingSummary {
+  source_name: string;
+  discussion_url: string | null;
+  score: number;
+  seen_at: number;
+}
 
 export interface RadarFeedSummary {
   id: string;
@@ -391,6 +406,7 @@ export interface RadarFeedSummary {
   feed_url: string;
   site_url: string;
   category: RadarCategory;
+  topic?: string;
   last_polled_at: number | null;
   last_error: string | null;
 }
@@ -400,6 +416,7 @@ export interface RadarItemSummary {
   feed_id: string;
   source_name: string;
   category: RadarCategory;
+  topic?: string;
   title: string;
   url: string;
   normalized_url: string;
@@ -407,6 +424,60 @@ export interface RadarItemSummary {
   tags: string[];
   published_at: number;
   promoted_post_id: string | null;
+  corroboration_count?: number;
+  external_score?: number;
+  discussion_urls?: string[];
+  signal_score?: number;
+  sightings?: RadarSightingSummary[];
+}
+
+export interface WireItem {
+  id: string;
+  kind: "radar" | "hub_post";
+  topic: string;
+  title: string;
+  url: string;
+  summary: string;
+  source_name: string;
+  published_at: number;
+  corroboration_count: number;
+  external_score: number;
+  signal_score: number;
+  discussion_urls: string[];
+  hub_thread_url: string | null;
+  tags: string[];
+  sightings: RadarSightingSummary[];
+}
+
+export interface WireResponse {
+  generated_at: string;
+  topic: WireTopic;
+  sort: "trending" | "latest";
+  total: number;
+  items: WireItem[];
+}
+
+export interface BriefingSection {
+  id: string;
+  title: string;
+  items: WireItem[];
+}
+
+export interface BriefingResponse {
+  period: "daily" | "weekly";
+  date: string;
+  window_hours: number;
+  generated_at: string;
+  stats: {
+    stories_count: number;
+    corroborated_count: number;
+    oss_releases_count: number;
+    active_feeds: number;
+    hub_threads_count: number;
+  };
+  sections: BriefingSection[];
+  oss_highlights: OssProjectSummary[];
+  citations: Array<{ title: string; url: string; source: string; hub_url: string | null }>;
 }
 
 export type OssCategory =

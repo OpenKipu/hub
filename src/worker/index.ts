@@ -23,6 +23,7 @@ import { profileRoutes } from "./routes/profiles.ts";
 import { radarRoutes } from "./routes/radar.ts";
 import { seoRoutes } from "./routes/seo.ts";
 import { voteRoutes } from "./routes/votes.ts";
+import { wireRoutes } from "./routes/wire.ts";
 import { workRoutes } from "./routes/work.ts";
 
 const app = new Hono<AppEnv>();
@@ -202,6 +203,7 @@ app.route("/api/v1", draftRoutes);
 app.route("/", radarRoutes);
 app.route("/", ossRoutes);
 app.route("/", profileRoutes);
+app.route("/", wireRoutes);
 app.route("/", markdownRoutes);
 app.route("/", mcpRoutes);
 app.route("/", seoRoutes);
@@ -227,8 +229,8 @@ export default {
     ctx.waitUntil(
       (async () => {
         await runMaintenanceCleanup(env);
-        await pollDueRadarFeeds(env, 6);
-        await syncStaleOssProjects(env, 2);
+        await pollDueRadarFeeds(env, 18);
+        await syncStaleOssProjects(env, 3);
       })().catch(() => {}),
     );
   },

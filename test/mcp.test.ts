@@ -33,7 +33,7 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
     const tools = await mcpCall({ id: 2, method: "tools/list" });
     expect(tools.status).toBe(200);
     const toolList = (tools.json.result as { tools: Array<{ name: string }> }).tools;
-    expect(toolList).toHaveLength(16);
+    expect(toolList).toHaveLength(19);
     expect(toolList.map((t) => t.name)).toContain("submit_ai_collab");
     expect(toolList.map((t) => t.name)).toContain("draft_work_response");
     expect(toolList.map((t) => t.name)).toContain("draft_post");
@@ -41,6 +41,9 @@ describe("OpenHack Remote MCP Server (/mcp)", () => {
     expect(toolList.map((t) => t.name)).toContain("list_radar");
     expect(toolList.map((t) => t.name)).toContain("list_oss_index");
     expect(toolList.map((t) => t.name)).toContain("get_developer_profile");
+    expect(toolList.map((t) => t.name)).toContain("get_trending_wire");
+    expect(toolList.map((t) => t.name)).toContain("get_daily_briefing");
+    expect(toolList.map((t) => t.name)).toContain("search_ecosystem");
 
     const resources = await mcpCall({ id: 3, method: "resources/list" });
     expect(resources.status).toBe(200);

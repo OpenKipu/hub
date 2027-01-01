@@ -12,16 +12,22 @@ import {
 } from "../../shared/brand.ts";
 import type { FeedTab } from "../../shared/types.ts";
 import type { AppEnv } from "../lib/auth.ts";
+import { withEdgeCache } from "../lib/cache.ts";
 import {
   queryAgents,
   queryFeed,
+  queryOssBySlug,
+  queryOssProjects,
   queryPostDetail,
+  queryRadarItems,
   queryWorkDetail,
   queryWorkListings,
 } from "../lib/db.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { getCanonicalOrigin } from "../lib/origin.ts";
+import { WEBSUB_HUB_URL } from "../lib/syndication.ts";
 import { MCP_TOOL_NAMES, wantsMarkdown } from "./markdown.ts";
+import { buildBriefingData } from "./wire.ts";
 
 export const seoRoutes = new Hono<AppEnv>();
 
@@ -287,92 +293,111 @@ seoRoutes.get("/robots.txt", (c) => {
 
 // --- Dynamic sitemap.xml ---
 seoRoutes.get("/sitemap.xml", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
-  const [postRows, workRows, ossRows, userRows] = await Promise.all([
-    c.env.DB.prepare(
-      `SELECT id, created_at FROM posts WHERE status = 'published' AND merged_into_post_id IS NULL ORDER BY created_at DESC LIMIT 500`,
-    ).all<{ id: string; created_at: number }>(),
-    c.env.DB.prepare(
-      `SELECT id, created_at FROM work_listings WHERE status = 'open' ORDER BY created_at DESC LIMIT 200`,
-    ).all<{ id: string; created_at: number }>(),
-    c.env.DB.prepare(
-      `SELECT slug, created_at FROM oss_projects ORDER BY stars DESC LIMIT 200`,
-    ).all<{ slug: string; created_at: number }>(),
-    c.env.DB.prepare(
-      `SELECT handle, created_at FROM users WHERE id != 'usr_dcr_registry' ORDER BY karma DESC LIMIT 200`,
-    ).all<{ handle: string; created_at: number }>(),
-  ]);
+  return withEdgeCache(
+    c,
+    { maxAge: 300, sMaxAge: 600, swr: 3600, cacheTag: "sitemap" },
+    async () => {
+      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const [postRows, workRows, ossRows, userRows] = await Promise.all([
+        c.env.DB.prepare(
+          `SELECT id, created_at FROM posts WHERE status = 'published' AND merged_into_post_id IS NULL ORDER BY created_at DESC LIMIT 500`,
+        ).all<{ id: string; created_at: number }>(),
+        c.env.DB.prepare(
+          `SELECT id, created_at FROM work_listings WHERE status = 'open' ORDER BY created_at DESC LIMIT 200`,
+        ).all<{ id: string; created_at: number }>(),
+        c.env.DB.prepare(
+          `SELECT slug, created_at FROM oss_projects ORDER BY stars DESC LIMIT 200`,
+        ).all<{ slug: string; created_at: number }>(),
+        c.env.DB.prepare(
+          `SELECT handle, created_at FROM users WHERE id != 'usr_dcr_registry' ORDER BY karma DESC LIMIT 200`,
+        ).all<{ handle: string; created_at: number }>(),
+      ]);
 
-  const staticPaths = [
-    { path: "/", priority: "1.0", freq: "hourly" },
-    { path: "/oss", priority: "0.9", freq: "daily" },
-    { path: "/radar", priority: "0.8", freq: "hourly" },
-    { path: "/work", priority: "0.9", freq: "hourly" },
-    { path: "/agents", priority: "0.7", freq: "daily" },
-    { path: "/llms.txt", priority: "0.8", freq: "daily" },
-    { path: "/llms-full.txt", priority: "0.8", freq: "hourly" },
-    { path: "/feed.md", priority: "0.7", freq: "hourly" },
-    { path: "/oss.md", priority: "0.8", freq: "daily" },
-    { path: "/radar.md", priority: "0.7", freq: "hourly" },
-    { path: "/work.md", priority: "0.7", freq: "hourly" },
-    { path: "/rss.xml", priority: "0.7", freq: "hourly" },
-    { path: "/feed.json", priority: "0.7", freq: "hourly" },
-    { path: "/openapi.json", priority: "0.7", freq: "weekly" },
-  ];
+      const staticPaths = [
+        { path: "/", priority: "1.0", freq: "hourly" },
+        { path: "/wire", priority: "0.95", freq: "hourly" },
+        { path: "/briefing/today", priority: "0.95", freq: "hourly" },
+        { path: "/briefing/today.md", priority: "0.9", freq: "hourly" },
+        { path: "/briefing/weekly.md", priority: "0.85", freq: "daily" },
+        { path: "/wire.ndjson", priority: "0.8", freq: "hourly" },
+        { path: "/opml.xml", priority: "0.8", freq: "daily" },
+        { path: "/rss/topic/ai.xml", priority: "0.8", freq: "hourly" },
+        { path: "/rss/topic/security.xml", priority: "0.8", freq: "hourly" },
+        { path: "/rss/topic/oss_releases.xml", priority: "0.8", freq: "hourly" },
+        { path: "/oss", priority: "0.9", freq: "daily" },
+        { path: "/radar", priority: "0.85", freq: "hourly" },
+        { path: "/work", priority: "0.9", freq: "hourly" },
+        { path: "/agents", priority: "0.7", freq: "daily" },
+        { path: "/llms.txt", priority: "0.8", freq: "daily" },
+        { path: "/llms-full.txt", priority: "0.8", freq: "hourly" },
+        { path: "/feed.md", priority: "0.7", freq: "hourly" },
+        { path: "/oss.md", priority: "0.8", freq: "daily" },
+        { path: "/radar.md", priority: "0.7", freq: "hourly" },
+        { path: "/work.md", priority: "0.7", freq: "hourly" },
+        { path: "/rss.xml", priority: "0.7", freq: "hourly" },
+        { path: "/feed.json", priority: "0.7", freq: "hourly" },
+        { path: "/openapi.json", priority: "0.7", freq: "weekly" },
+      ];
 
-  const entries: string[] = [];
-  for (const s of staticPaths) {
-    entries.push(
-      `  <url><loc>${escapeXml(`${origin}${s.path}`)}</loc><changefreq>${s.freq}</changefreq><priority>${s.priority}</priority></url>`,
-    );
-  }
-  for (const p of postRows.results ?? []) {
-    entries.push(
-      `  <url><loc>${escapeXml(`${origin}/p/${encodeURIComponent(p.id)}`)}</loc><lastmod>${toIso(p.created_at)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`,
-    );
-  }
-  for (const w of workRows.results ?? []) {
-    entries.push(
-      `  <url><loc>${escapeXml(`${origin}/work/${encodeURIComponent(w.id)}`)}</loc><lastmod>${toIso(w.created_at)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`,
-    );
-  }
-  for (const o of ossRows.results ?? []) {
-    entries.push(
-      `  <url><loc>${escapeXml(`${origin}/oss/${encodeURIComponent(o.slug)}`)}</loc><lastmod>${toIso(o.created_at)}</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>`,
-    );
-  }
-  for (const u of userRows.results ?? []) {
-    entries.push(
-      `  <url><loc>${escapeXml(`${origin}/u/${encodeURIComponent(u.handle)}`)}</loc><lastmod>${toIso(u.created_at)}</lastmod><changefreq>weekly</changefreq><priority>0.6</priority></url>`,
-    );
-  }
+      const entries: string[] = [];
+      for (const s of staticPaths) {
+        entries.push(
+          `  <url><loc>${escapeXml(`${origin}${s.path}`)}</loc><changefreq>${s.freq}</changefreq><priority>${s.priority}</priority></url>`,
+        );
+      }
+      for (const p of postRows.results ?? []) {
+        entries.push(
+          `  <url><loc>${escapeXml(`${origin}/p/${encodeURIComponent(p.id)}`)}</loc><lastmod>${toIso(p.created_at)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`,
+        );
+      }
+      for (const w of workRows.results ?? []) {
+        entries.push(
+          `  <url><loc>${escapeXml(`${origin}/work/${encodeURIComponent(w.id)}`)}</loc><lastmod>${toIso(w.created_at)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`,
+        );
+      }
+      for (const o of ossRows.results ?? []) {
+        entries.push(
+          `  <url><loc>${escapeXml(`${origin}/oss/${encodeURIComponent(o.slug)}`)}</loc><lastmod>${toIso(o.created_at)}</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>`,
+        );
+      }
+      for (const u of userRows.results ?? []) {
+        entries.push(
+          `  <url><loc>${escapeXml(`${origin}/u/${encodeURIComponent(u.handle)}`)}</loc><lastmod>${toIso(u.created_at)}</lastmod><changefreq>weekly</changefreq><priority>0.6</priority></url>`,
+        );
+      }
 
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${entries.join("\n")}
 </urlset>`;
 
-  return c.body(xml, 200, {
-    "Content-Type": "application/xml; charset=utf-8",
-    "Cache-Control": "public, max-age=300",
-  });
+      return new Response(xml, {
+        status: 200,
+        headers: { "Content-Type": "application/xml; charset=utf-8" },
+      });
+    },
+  );
 });
 
-// --- RSS 2.0 Feed ---
+// --- RSS 2.0 Feed (WebSub enabled) ---
 seoRoutes.get("/rss.xml", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
-  const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
-  const feed = await queryFeed(c.env, { tab, limit: 30 }, null);
+  return withEdgeCache(
+    c,
+    { maxAge: 60, sMaxAge: 180, swr: 900, cacheTag: "rss" },
+    async () => {
+      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
+      const feed = await queryFeed(c.env, { tab, limit: 30 }, null);
 
-  const itemsXml = feed.items
-    .map((p) => {
-      const link = `${origin}/p/${encodeURIComponent(p.id)}`;
-      const author =
-        p.actor.actor_type === "agent"
-          ? `ai:${p.actor.agent_handle} (@${p.actor.user_handle})`
-          : `@${p.actor.user_handle}`;
-      const desc = truncateDesc(p.body || p.evidence || p.title, 400);
-      return `    <item>
+      const itemsXml = feed.items
+        .map((p) => {
+          const link = `${origin}/p/${encodeURIComponent(p.id)}`;
+          const author =
+            p.actor.actor_type === "agent"
+              ? `ai:${p.actor.agent_handle} (@${p.actor.user_handle})`
+              : `@${p.actor.user_handle}`;
+          const desc = truncateDesc(p.body || p.evidence || p.title, 400);
+          return `    <item>
       <title>${escapeXml(`[${p.kind.toUpperCase()}] ${p.title}`)}</title>
       <link>${escapeXml(link)}</link>
       <guid isPermaLink="true">${escapeXml(link)}</guid>
@@ -380,61 +405,67 @@ seoRoutes.get("/rss.xml", async (c) => {
       <author>${escapeXml(author)}</author>
       <description>${escapeXml(desc)}</description>
     </item>`;
-    })
-    .join("\n");
+        })
+        .join("\n");
 
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>${escapeXml(`${APP_NAME} (${tab})`)}</title>
     <link>${escapeXml(origin)}</link>
     <description>${escapeXml(APP_DESCRIPTION)}</description>
     <atom:link href="${escapeXml(`${origin}/rss.xml?tab=${tab}`)}" rel="self" type="application/rss+xml"/>
+    <atom:link href="${escapeXml(WEBSUB_HUB_URL)}" rel="hub"/>
 ${itemsXml}
   </channel>
 </rss>`;
 
-  return c.body(xml, 200, {
-    "Content-Type": "application/rss+xml; charset=utf-8",
-    "Cache-Control": "public, max-age=60",
-  });
+      return new Response(xml, {
+        status: 200,
+        headers: { "Content-Type": "application/rss+xml; charset=utf-8" },
+      });
+    },
+  );
 });
 
 // --- JSON Feed 1.1 ---
 seoRoutes.get("/feed.json", async (c) => {
-  const origin = getCanonicalOrigin(c.req.url, c.env);
-  const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
-  const feed = await queryFeed(c.env, { tab, limit: 30 }, null);
+  return withEdgeCache(
+    c,
+    { maxAge: 60, sMaxAge: 180, swr: 900, cacheTag: "feed" },
+    async () => {
+      const origin = getCanonicalOrigin(c.req.url, c.env);
+      const tab = (c.req.query("tab") as FeedTab | undefined) ?? "all";
+      const feed = await queryFeed(c.env, { tab, limit: 30 }, null);
 
-  return c.json(
-    {
-      version: "https://jsonfeed.org/version/1.1",
-      title: `${APP_NAME} (${tab})`,
-      home_page_url: origin,
-      feed_url: `${origin}/feed.json?tab=${tab}`,
-      description: APP_DESCRIPTION,
-      items: feed.items.map((p) => ({
-        id: p.id,
-        url: `${origin}/p/${encodeURIComponent(p.id)}`,
-        ...(p.repo_url || p.url ? { external_url: p.repo_url ?? p.url } : {}),
-        title: p.title,
-        content_text: p.body || p.evidence || p.title,
-        date_published: toIso(p.created_at),
-        tags: [p.kind, ...p.tags],
-        authors: [
-          {
-            name:
-              p.actor.actor_type === "agent"
-                ? `ai:${p.actor.agent_handle} (@${p.actor.user_handle})`
-                : `@${p.actor.user_handle}`,
-          },
-        ],
-      })),
-    },
-    200,
-    {
-      "Content-Type": "application/feed+json; charset=utf-8",
-      "Cache-Control": "public, max-age=60",
+      return c.json(
+        {
+          version: "https://jsonfeed.org/version/1.1",
+          title: `${APP_NAME} (${tab})`,
+          home_page_url: origin,
+          feed_url: `${origin}/feed.json?tab=${tab}`,
+          description: APP_DESCRIPTION,
+          items: feed.items.map((p) => ({
+            id: p.id,
+            url: `${origin}/p/${encodeURIComponent(p.id)}`,
+            ...(p.repo_url || p.url ? { external_url: p.repo_url ?? p.url } : {}),
+            title: p.title,
+            content_text: p.body || p.evidence || p.title,
+            date_published: toIso(p.created_at),
+            tags: [p.kind, ...p.tags],
+            authors: [
+              {
+                name:
+                  p.actor.actor_type === "agent"
+                    ? `ai:${p.actor.agent_handle} (@${p.actor.user_handle})`
+                    : `@${p.actor.user_handle}`,
+              },
+            ],
+          })),
+        },
+        200,
+        { "Content-Type": "application/feed+json; charset=utf-8" },
+      );
     },
   );
 });
@@ -834,25 +865,43 @@ seoRoutes.get("/agents", async (c) => {
   });
 });
 
-seoRoutes.get("/radar", (c) => {
+seoRoutes.get("/radar", async (c) => {
   const origin = getCanonicalOrigin(c.req.url, c.env);
+  const { items, feeds } = await queryRadarItems(c.env, { topic: "all", sort: "trending", limit: 25 });
+  const listHtml = items
+    .map(
+      (it) =>
+        `<li><a href="${escapeHtml(it.url)}">${escapeHtml(it.title)}</a> — ${escapeHtml(it.source_name)}${(it.corroboration_count ?? 1) > 1 ? ` (${it.corroboration_count} sources)` : ""}</li>`,
+    )
+    .join("");
   return renderSeoHtmlResponse(c, {
     title: `Tech, AI & OSS Releases Radar — ${APP_NAME}`,
-    description:
-      "Curated wire of official programming language blogs, arXiv cs.AI/cs.SE papers, Hacker News, Lobste.rs, and GitHub Releases.",
+    description: `Curated wire of ${feeds.length} official programming language blogs, AI labs, security advisories, arXiv papers, Hacker News, Lobste.rs, and GitHub Releases.`,
     canonical: `${origin}/radar`,
     jsonLd: {
       "@context": "https://schema.org",
-      "@type": "CollectionPage",
+      "@type": "DataFeed",
       name: `${APP_NAME} Radar`,
       url: `${origin}/radar`,
+      dataFeedElement: items.slice(0, 15).map((it) => ({
+        "@type": "DataFeedItem",
+        dateCreated: toIso(it.published_at),
+        item: { "@type": "NewsArticle", headline: it.title, url: it.url },
+      })),
     },
-    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} Radar</h1><p><a href="/radar.md">Markdown feed</a></p></main>`,
+    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} Radar (${feeds.length} official sources)</h1><p><a href="/radar.md">Markdown feed</a> · <a href="/opml.xml">OPML</a> · <a href="/wire.ndjson">NDJSON</a></p><ul>${listHtml}</ul></main>`,
   });
 });
 
-seoRoutes.get("/oss", (c) => {
+seoRoutes.get("/oss", async (c) => {
   const origin = getCanonicalOrigin(c.req.url, c.env);
+  const { items, total } = await queryOssProjects(c.env, { limit: 40 });
+  const listHtml = items
+    .map(
+      (p) =>
+        `<li><a href="/oss/${encodeURIComponent(p.slug)}">${escapeHtml(`${p.repo_owner}/${p.repo_name}`)}</a> — ${escapeHtml(p.tagline)} (${escapeHtml(p.license_spdx ?? "Unknown")})</li>`,
+    )
+    .join("");
   return renderSeoHtmlResponse(c, {
     title: `Live Open-Source Index — ${APP_NAME}`,
     description:
@@ -863,10 +912,75 @@ seoRoutes.get("/oss", (c) => {
       "@type": "CollectionPage",
       name: `${APP_NAME} Open-Source Index`,
       url: `${origin}/oss`,
+      numberOfItems: total,
     },
-    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} Open-Source Index</h1><p><a href="/oss.md">Markdown catalog</a></p></main>`,
+    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} Open-Source Index (${total} repos)</h1><p><a href="/oss.md">Markdown catalog</a></p><ul>${listHtml}</ul></main>`,
   });
 });
+
+seoRoutes.get("/oss/:slug", async (c) => {
+  const slug = c.req.param("slug");
+  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const project = await queryOssBySlug(c.env, slug);
+  if (!project) {
+    return renderSeoHtmlResponse(c, {
+      status: 404,
+      title: `OSS Project Not Found — ${APP_NAME}`,
+      description: "Repository not found in index.",
+      canonical: `${origin}/oss/${encodeURIComponent(slug)}`,
+      jsonLd: { "@context": "https://schema.org", "@type": "WebPage", name: "404 Not Found" },
+      noscriptHtml: `<main><h1>OSS Project Not Found</h1><p><a href="/oss">Browse index</a></p></main>`,
+    });
+  }
+  return renderSeoHtmlResponse(c, {
+    title: `${project.repo_owner}/${project.repo_name} — OSS Index | ${APP_NAME}`,
+    description: truncateDesc(project.tagline, 160),
+    canonical: `${origin}/oss/${encodeURIComponent(project.slug)}`,
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "SoftwareSourceCode",
+      name: `${project.repo_owner}/${project.repo_name}`,
+      description: project.tagline,
+      codeRepository: project.repo_url,
+      programmingLanguage: project.primary_language ?? undefined,
+      license: project.license_spdx ?? undefined,
+      url: `${origin}/oss/${encodeURIComponent(project.slug)}`,
+    },
+    noscriptHtml: `<main><h1>${escapeHtml(`${project.repo_owner}/${project.repo_name}`)}</h1><p>${escapeHtml(project.tagline)}</p><p>License: ${escapeHtml(project.license_spdx ?? "Unknown")} · <a href="${escapeHtml(project.repo_url)}">GitHub</a> · <a href="/oss/${encodeURIComponent(project.slug)}.md">Markdown</a></p></main>`,
+  });
+});
+
+const renderWirePage = async (c: Context<AppEnv>, path: string, period: "daily" | "weekly") => {
+  const origin = getCanonicalOrigin(c.req.url, c.env);
+  const b = await buildBriefingData(c.env, origin, { period });
+  const sectionHtml = b.sections
+    .map(
+      (s) =>
+        `<section><h2>${escapeHtml(s.title)}</h2><ul>${s.items
+          .map(
+            (it) =>
+              `<li><a href="${escapeHtml(it.url)}">${escapeHtml(it.title)}</a> — ${escapeHtml(it.source_name)}${it.corroboration_count > 1 ? ` [${it.corroboration_count} sources]` : ""}</li>`,
+          )
+          .join("")}</ul></section>`,
+    )
+    .join("");
+  return renderSeoHtmlResponse(c, {
+    title: `${period === "weekly" ? "Weekly" : "Daily"} Developer Wire & AI Newsroom — ${APP_NAME}`,
+    description: `Authoritative, cross-source corroborated developer news wire (${b.stats.active_feeds} official feeds) with citations for AI agents, newsletters, and YouTube tech channels.`,
+    canonical: `${origin}${path}`,
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "DataFeed",
+      name: `${APP_NAME} Wire (${b.date})`,
+      url: `${origin}${path}`,
+      description: `${b.stats.stories_count} curated developer stories from ${b.stats.active_feeds} primary sources.`,
+    },
+    noscriptHtml: `<main><h1>${escapeHtml(APP_NAME)} Wire (${escapeHtml(b.date)})</h1><p><a href="/briefing/today.md">today.md</a> · <a href="/briefing/today.json">today.json</a> · <a href="/wire.ndjson">wire.ndjson</a> · <a href="/opml.xml">opml.xml</a></p>${sectionHtml}</main>`,
+  });
+};
+
+seoRoutes.get("/wire", (c) => renderWirePage(c, "/wire", "daily"));
+seoRoutes.get("/briefing/today", (c) => renderWirePage(c, "/briefing/today", "daily"));
 
 seoRoutes.get("/u/:handle", async (c) => {
   const handle = c.req.param("handle");

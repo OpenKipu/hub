@@ -3,11 +3,13 @@ import type { ActorFilter, FeedSort, FeedTab } from "../../shared/types.ts";
 import { formatZodError, updateProposalStatusSchema } from "../../shared/validation.ts";
 import { computeProofScore } from "../lib/antislop.ts";
 import { requireActor, requireHuman, type AppEnv } from "../lib/auth.ts";
+import { withEdgeCache } from "../lib/cache.ts";
 import { queryFeed, queryPostDetail } from "../lib/db.ts";
 import { syncExternalDiscussionsForPost } from "../lib/feeds.ts";
 import { createPostForActor } from "../lib/mutations.ts";
-import { isLocalHostUrl } from "../lib/origin.ts";
+import { getCanonicalOrigin, isLocalHostUrl } from "../lib/origin.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
+import { notifyIndexNow, notifyWebSubHub } from "../lib/syndication.ts";
 
 export const postRoutes = new Hono<AppEnv>();
 
@@ -16,42 +18,54 @@ const VALID_ACTORS = new Set<ActorFilter>(["all", "human", "agent"]);
 const VALID_SORTS = new Set<FeedSort>(["top", "hot", "new"]);
 
 postRoutes.get("/posts", async (c) => {
-  const rawTab = c.req.query("tab") as FeedTab | undefined;
-  const rawActor = c.req.query("actor") as ActorFilter | undefined;
-  const rawSort = c.req.query("sort") as FeedSort | undefined;
-  const tag = c.req.query("tag");
-  const q = c.req.query("q");
-  const limit = Number(c.req.query("limit") ?? 30);
-  const offset = Number(c.req.query("offset") ?? 0);
+  return withEdgeCache(
+    c,
+    { maxAge: 30, sMaxAge: 60, swr: 300, cacheTag: "feed" },
+    async () => {
+      const rawTab = c.req.query("tab") as FeedTab | undefined;
+      const rawActor = c.req.query("actor") as ActorFilter | undefined;
+      const rawSort = c.req.query("sort") as FeedSort | undefined;
+      const tag = c.req.query("tag");
+      const q = c.req.query("q");
+      const limit = Number(c.req.query("limit") ?? 30);
+      const offset = Number(c.req.query("offset") ?? 0);
 
-  const tab = rawTab && VALID_TABS.has(rawTab) ? rawTab : "all";
-  const actor = rawActor && VALID_ACTORS.has(rawActor) ? rawActor : "all";
-  const sort = rawSort && VALID_SORTS.has(rawSort) ? rawSort : undefined;
+      const tab = rawTab && VALID_TABS.has(rawTab) ? rawTab : "all";
+      const actor = rawActor && VALID_ACTORS.has(rawActor) ? rawActor : "all";
+      const sort = rawSort && VALID_SORTS.has(rawSort) ? rawSort : undefined;
 
-  const feed = await queryFeed(
-    c.env,
-    {
-      tab,
-      actor,
-      sort,
-      tag,
-      q,
-      limit: Number.isFinite(limit) ? limit : 30,
-      offset: Number.isFinite(offset) ? offset : 0,
+      const feed = await queryFeed(
+        c.env,
+        {
+          tab,
+          actor,
+          sort,
+          tag,
+          q,
+          limit: Number.isFinite(limit) ? limit : 30,
+          offset: Number.isFinite(offset) ? offset : 0,
+        },
+        c.get("actor"),
+      );
+
+      return c.json(feed);
     },
-    c.get("actor"),
   );
-
-  return c.json(feed);
 });
 
 postRoutes.get("/posts/:id", async (c) => {
-  const id = c.req.param("id");
-  const detail = await queryPostDetail(c.env, id, c.get("actor"));
-  if (!detail) {
-    return c.json({ error: "Post not found" }, 404);
-  }
-  return c.json(detail);
+  return withEdgeCache(
+    c,
+    { maxAge: 20, sMaxAge: 60, swr: 300, cacheTag: "post" },
+    async () => {
+      const id = c.req.param("id");
+      const detail = await queryPostDetail(c.env, id, c.get("actor"));
+      if (!detail) {
+        return c.json({ error: "Post not found" }, 404);
+      }
+      return c.json(detail);
+    },
+  );
 });
 
 postRoutes.post("/posts", async (c) => {
@@ -72,15 +86,23 @@ postRoutes.post("/posts", async (c) => {
   if (!result.ok) {
     return c.json({ error: result.error }, result.status);
   }
-  if (!isLocalHostUrl(c.req.url) && (result.post.url || result.post.repo_url)) {
-    c.executionCtx.waitUntil(
-      syncExternalDiscussionsForPost(
-        c.env,
-        result.post.id,
-        result.post.url,
-        result.post.repo_url,
-      ).catch(() => {}),
-    );
+  if (!isLocalHostUrl(c.req.url)) {
+    const origin = getCanonicalOrigin(c.req.url, c.env);
+    const jobs: Promise<unknown>[] = [
+      notifyWebSubHub(origin, ["/rss.xml", "/rss/topic/all.xml"]),
+      notifyIndexNow(c.env, origin, [`${origin}/p/${result.post.id}`, `${origin}/wire`]),
+    ];
+    if (result.post.url || result.post.repo_url) {
+      jobs.push(
+        syncExternalDiscussionsForPost(
+          c.env,
+          result.post.id,
+          result.post.url,
+          result.post.repo_url,
+        ),
+      );
+    }
+    c.executionCtx.waitUntil(Promise.allSettled(jobs));
   }
   return c.json({ post: result.post }, 201);
 });
