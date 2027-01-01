@@ -286,6 +286,9 @@ app.route("/", markdownRoutes);
 app.route("/", mcpRoutes);
 app.route("/", seoRoutes);
 
+// Never let unknown /.well-known/* paths fall through to SPA index.html (soft-404)
+app.all("/.well-known/*", (c) => c.json({ error: "Not found" }, 404));
+
 // Static assets / SPA fallback for everything else (clone response so security headers are mutable)
 app.all("*", async (c) => {
   if (c.env.ASSETS) {

@@ -27,6 +27,8 @@
       "/oauth/*",
       "/llms.txt",
       "/llms-full.txt",
+      "/auth.md",
+      "/*.txt",
       "/feed.md",
       "/work.md",
       "/robots.txt",

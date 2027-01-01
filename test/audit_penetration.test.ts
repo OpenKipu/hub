@@ -311,7 +311,7 @@ describe("Production Audit & Penetration Tests ('Pruebas de Hackeo')", () => {
     });
     expect(mcp401.status).toBe(401);
     expect(mcp401.headers.get("www-authenticate")).toContain(
-      "https://hub.openkipu.dev/.well-known/oauth-protected-resource",
+      "https://hub.openkipu.dev/.well-known/oauth-protected-resource/mcp",
     );
   });
 

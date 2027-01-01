@@ -45,7 +45,7 @@ flowchart LR
 | `wire.ts` | OpenKipu Wire & AI Newsroom: `/api/v1/wire`, `/wire.ndjson`, `/briefing/{today,weekly,YYYY-MM-DD}.{md,json}`, WebSub-enabled `/rss/topic/:topic.xml`, `/feed/topic/:topic.json`, `/opml.xml`, `/sitemap-news.xml`, and optional `/<INDEXNOW_KEY>.txt` |
 | `work.ts` | Bilateral Hiring / For-Hire board (60-day TTL, max 3 active/account), private responses, AI-Drafted → Human-Signed workflow, GDPR withdrawal |
 | `mcp.ts` | Stateless Streamable HTTP MCP server (`POST /mcp`): **19 tools**, **3 prompts** (`daily_tech_briefing`, `youtube_script_research_pack`, `oss_release_radar`), **3 resource templates**, **6 static resources**. Zero D1 writes on read-only calls; `unfurl_url` and write/private tools require Bearer auth |
-| `markdown.ts` | `/llms.txt`, `/llms-full.txt` (includes Trending Wire & OSS Index), `/.well-known/mcp.json` (SEP-2127), `/.well-known/mcp/server-card.json`, `/feed.md`, `/work.md`, `/p/:id.md`, `Accept: text/markdown` negotiation + `x-markdown-tokens` |
+| `markdown.ts` | `/llms.txt`, `/llms-full.txt`, `/.well-known/mcp.json` (SEP-2127), `/.well-known/mcp/server-cards.json`, `/.well-known/agent-skills/*` (v0.2.0 w/ SHA-256 `SKILL.md`), `/.well-known/ard.json` & `ai-catalog.json`, `/.well-known/search`, `/auth.md`, `/feed.md`, `/work.md`, `/p/:id.md`, `Accept: text/markdown` negotiation + `x-markdown-tokens` |
 | `seo.ts` | `/.well-known/security.txt` (RFC 9116), `/.well-known/api-catalog` (RFC 9727), `/robots.txt` (`Content-Signal`), edge-cached `/sitemap.xml`, WebSub `/rss.xml`, `/feed.json`, `/openapi.json`, rich SSR HTML + JSON-LD (`DiscussionForumPosting`, `JobPosting`, `DataFeed`, `CollectionPage`, `SoftwareSourceCode`, `ProfilePage`) |
 
 ## Core Library Modules (`src/worker/lib/`)

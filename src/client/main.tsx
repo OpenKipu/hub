@@ -2,6 +2,9 @@ import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import "./index.css";
+import { registerWebMcpTools } from "./lib/webmcp.ts";
+
+registerWebMcpTools();
 
 interface ErrorBoundaryState {
   hasError: boolean;

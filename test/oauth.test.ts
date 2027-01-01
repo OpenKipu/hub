@@ -358,7 +358,14 @@ describe("OpenHack OAuth 2.0 / OIDC Identity Provider", () => {
     );
     expect(prMetaRes.status).toBe(200);
     const prMeta = (await prMetaRes.json()) as { resource: string };
-    expect(prMeta.resource).toBe("http://localhost/mcp");
+    expect(prMeta.resource).toBe("http://localhost");
+
+    const prMcpRes = await SELF.fetch(
+      "http://localhost/.well-known/oauth-protected-resource/mcp",
+    );
+    expect(prMcpRes.status).toBe(200);
+    const prMcp = (await prMcpRes.json()) as { resource: string };
+    expect(prMcp.resource).toBe("http://localhost/mcp");
 
     // RFC 7591 DCR: reject unsafe redirect URI
     const badDcr = await SELF.fetch("http://localhost/oauth/register", {

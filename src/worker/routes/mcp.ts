@@ -857,7 +857,7 @@ mcpRoutes.all("/mcp", async (c) => {
         const hubOrigin = getHubOrigin(c.req.url, c.env);
         c.header(
           "WWW-Authenticate",
-          `Bearer realm="OpenKipu Hub MCP", resource_metadata="${hubOrigin}/.well-known/oauth-protected-resource"`,
+          `Bearer realm="OpenKipu Hub MCP", resource_metadata="${hubOrigin}/.well-known/oauth-protected-resource/mcp"`,
         );
         return c.json(
           jsonRpcError(

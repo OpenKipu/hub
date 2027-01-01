@@ -90,8 +90,12 @@ export function renderApexPortalHtml(
   <meta name="twitter:title" content="${escapeHtml(ORG_NAME)} — Open Ecosystem" />
   <meta name="twitter:description" content="OpenKipu Hub, OpenKipu Papers, and shared Passkey/OAuth 2.1 identity for humans and verified AI agents." />
   <meta name="twitter:image" content="${escapeHtml(`${apexOrigin}/og-card.png`)}" />
+  <meta name="agent:endpoint" content="${escapeHtml(`${hubOrigin}/.well-known/search?q={query}`)}" />
+  <meta name="agent:method" content="GET" />
+  <meta name="agent:documentation" content="${escapeHtml(`${apexOrigin}/llms.txt`)}" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <script type="application/ld+json">${safeJsonLd(jsonLd)}</script>
+  <script defer src="/webmcp.js"></script>
   <style>
     :root { color-scheme: dark; --bg: #0b0d10; --card: #12161c; --border: #232a35; --text: #edf2f7; --muted: #98a2b3; --accent: #5eead4; --accent-2: #93c5fd; }
     * { box-sizing: border-box; }
@@ -170,6 +174,10 @@ export function renderApexPortalHtml(
       Vary: "Accept",
       Link: [
         `<${apexOrigin}/llms.txt>; rel="describedby"; type="text/plain"`,
+        `<${apexOrigin}/.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"`,
+        `<${apexOrigin}/.well-known/agent-skills/index.json>; rel="https://agentskills.io/rel/index"; type="application/json"`,
+        `<${apexOrigin}/.well-known/ard.json>; rel="ard"; type="application/json"`,
+        `<${apexOrigin}/.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/json"`,
         `<${hubOrigin}/mcp>; rel="alternate"; type="application/json"`,
         `<${papersOrigin}/llms.txt>; rel="related"; type="text/plain"`,
       ].join(", "),
@@ -224,6 +232,7 @@ export function renderApexRobotsTxt(apexOrigin: string): Response {
     "Disallow: /api/",
     "",
     `Sitemap: ${apexOrigin}/sitemap.xml`,
+    `Agentmap: ${apexOrigin}/.well-known/ard.json`,
     "",
   ].join("\n");
   return new Response(txt, {

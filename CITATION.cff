@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+title: OpenKipu Hub
+message: "If you reference OpenKipu Hub, its corroboration wire, or its MCP/identity architecture, please cite it using this metadata."
+type: software
+authors:
+  - name: OpenKipu Contributors
+repository-code: "https://github.com/OpenKipu/hub"
+url: "https://hub.openkipu.dev"
+license: MIT
+version: "1.0.0"
+date-released: "2027-01-01"
+keywords:
+  - mcp
+  - cloudflare-workers
+  - oauth2
+  - webauthn
+  - passkeys
+  - ai-agents
+  - open-source
+  - developer-community

@@ -23,7 +23,7 @@ import {
 } from "../lib/crypto.ts";
 import { listPublicJwks, signIdToken, verifyPkceS256 } from "../lib/oidc.ts";
 import { enforceRateLimit } from "../lib/ratelimit.ts";
-import { getHubOrigin, getIdentityOrigin, isLocalDevEnv } from "../lib/origin.ts";
+import { getCanonicalOrigin, getHubOrigin, getIdentityOrigin, isLocalDevEnv } from "../lib/origin.ts";
 import { sanitizeText } from "../lib/sanitize.ts";
 import { logSecurityEvent } from "../lib/sessions.ts";
 
@@ -257,6 +257,10 @@ function buildAuthServerMetadata(origin: string) {
     revocation_endpoint: `${origin}/oauth/revoke`,
     registration_endpoint: `${origin}/oauth/register`,
     jwks_uri: `${origin}/.well-known/jwks.json`,
+    agent_auth: {
+      auth_md: `${origin}/auth.md`,
+      registration_endpoint: `${origin}/oauth/register`,
+    },
     response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     subject_types_supported: ["public"],
@@ -308,13 +312,31 @@ oauthRoutes.get("/.well-known/oauth-authorization-server", (c) => {
   });
 });
 
-// RFC 9728 OAuth 2.0 Protected Resource Metadata (MCP endpoint)
+// RFC 9728 OAuth 2.0 Protected Resource Metadata (root resource + /mcp path-specific)
 oauthRoutes.get("/.well-known/oauth-protected-resource", (c) => {
+  const canonicalOrigin = getCanonicalOrigin(c.req.url, c.env);
+  const identityOrigin = getIdentityOrigin(c.req.url, c.env);
+  const hubOrigin = getHubOrigin(c.req.url, c.env);
+  return c.json(
+    {
+      resource: canonicalOrigin,
+      resource_documentation: `${hubOrigin}/auth.md`,
+      authorization_servers: [identityOrigin],
+      scopes_supported: ["openid", "profile", "reputation", "agents"],
+      bearer_methods_supported: ["header"],
+    },
+    200,
+    { "Cache-Control": "public, max-age=300" },
+  );
+});
+
+oauthRoutes.get("/.well-known/oauth-protected-resource/mcp", (c) => {
   const identityOrigin = getIdentityOrigin(c.req.url, c.env);
   const hubOrigin = getHubOrigin(c.req.url, c.env);
   return c.json(
     {
       resource: `${hubOrigin}/mcp`,
+      resource_documentation: `${hubOrigin}/auth.md`,
       authorization_servers: [identityOrigin],
       scopes_supported: ["openid", "profile", "reputation", "agents"],
       bearer_methods_supported: ["header"],

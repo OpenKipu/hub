@@ -151,7 +151,7 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
     mcp: `// MCP OAuth 2.1 Discovery (RFC 8414 + RFC 9728 + RFC 7591 DCR)
 {
   "authorization_server_metadata": "${identityOrigin}/.well-known/oauth-authorization-server",
-  "protected_resource_metadata": "${hubOrigin}/.well-known/oauth-protected-resource",
+  "protected_resource_metadata": "${hubOrigin}/.well-known/oauth-protected-resource/mcp",
   "dynamic_client_registration": "${identityOrigin}/oauth/register",
   "par_endpoint": "${identityOrigin}/oauth/par",
   "introspection_endpoint": "${identityOrigin}/oauth/introspect"
@@ -564,7 +564,7 @@ Required ACR (optional): urn:openkipu:aal2:passkey`,
               </a>
               <span className="meta-sep">·</span>
               <a
-                href={`${hubOrigin}/.well-known/oauth-protected-resource`}
+                href={`${hubOrigin}/.well-known/oauth-protected-resource/mcp`}
                 target="_blank"
                 rel="noreferrer"
                 className="meta-link md-link"

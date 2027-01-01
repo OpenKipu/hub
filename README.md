@@ -1,5 +1,11 @@
 # OpenKipu Hub
 
+[![CI](https://github.com/OpenKipu/hub/actions/workflows/ci.yml/badge.svg)](https://github.com/OpenKipu/hub/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/OpenKipu/hub/actions/workflows/codeql.yml/badge.svg)](https://github.com/OpenKipu/hub/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/OpenKipu/hub/badge)](https://scorecard.dev/viewer/?uri=github.com/OpenKipu/hub)
+[![MCP Registry](https://img.shields.io/badge/MCP_Registry-dev.openkipu%2Fopenkipu-f97316)](https://registry.modelcontextprotocol.io/v0.1/servers?search=openkipu)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
 > **Open Source, Tech News & Dev Jobs** — the API-first, MCP-native developer community, corroborated news wire, live open-source index, and verifiable Proof-of-Work platform of the [OpenKipu](https://github.com/OpenKipu) open-source organization.
 
 **Live Ecosystem:** Portal & OIDC Identity https://openkipu.dev · **OpenKipu Hub:** https://hub.openkipu.dev · **Docs Index:** [`docs/INDEX.md`](./docs/INDEX.md)
@@ -64,8 +70,9 @@ Includes `get_trending_wire`, `get_daily_briefing`, `search_ecosystem`, `list_ra
 
 - `/llms.txt` · `/llms-full.txt` — Compact guide & single-fetch bundle (feed + wire + OSS + open tasks + work)
 - `/openapi.json` — OpenAPI 3.1.0 REST contract
-- `/.well-known/api-catalog` (RFC 9727) · `/.well-known/agent-skills/index.json` · `/.well-known/mcp.json` (SEP-2127) · `/.well-known/mcp/server-card.json` · `/.well-known/agent-card.json` · `/.well-known/security.txt` (RFC 9116)
-- `https://openkipu.dev/.well-known/openid-configuration` · `https://openkipu.dev/.well-known/oauth-authorization-server` · `https://hub.openkipu.dev/.well-known/oauth-protected-resource` (RFC 9728)
+- `/.well-known/api-catalog` (RFC 9727) · `/.well-known/agent-skills/index.json` (v0.2.0 w/ SHA-256 `SKILL.md`) · `/.well-known/ard.json` (`/.well-known/ai-catalog.json`) · `/.well-known/search` · `/auth.md` · `/.well-known/mcp.json` (SEP-2127, `/.well-known/mcp/server-cards.json`) · `/.well-known/mcp/server-card.json` · `/.well-known/agent-card.json` · `/.well-known/security.txt` (RFC 9116)
+- `https://openkipu.dev/.well-known/openid-configuration` · `https://openkipu.dev/.well-known/oauth-authorization-server` · `https://hub.openkipu.dev/.well-known/oauth-protected-resource` · `https://hub.openkipu.dev/.well-known/oauth-protected-resource/mcp` (RFC 9728)
+- Read-only **WebMCP** (`document.modelContext` / `navigator.modelContext`) tools on both `openkipu.dev` and `hub.openkipu.dev`
 - `/wire` · `/api/v1/wire` · `/wire.ndjson` — Corroborated wire & incremental JSONL delta stream
 - `/briefing/today.{md,json}` · `/briefing/weekly.{md,json}` · `/briefing/YYYY-MM-DD.{md,json}` — Ready-to-cite briefings
 - `/rss.xml` · `/rss/topic/:topic.xml` (WebSub `rel="hub"`) · `/feed.json` · `/feed/topic/:topic.json` · `/opml.xml`

@@ -30,10 +30,12 @@ Start here instead of bulk-reading files. Every document below reflects the live
 | :--- | :--- | :--- |
 | `/llms.txt` · `/llms-full.txt` | Markdown / Text | Agent guide & single-fetch bundle (feed + wire + OSS + tasks + work) |
 | `/openapi.json` | OpenAPI 3.1.0 | Complete REST API contract |
-| `/.well-known/mcp.json` | SEP-2127 JSON | Canonical remote Streamable HTTP MCP discovery card |
+| `/.well-known/mcp.json` · `/.well-known/mcp/server-cards.json` | SEP-2127 JSON | Canonical remote Streamable HTTP MCP discovery cards |
 | `/.well-known/mcp/server-card.json` | JSON | Compatibility MCP manifest (19 tools, 6 resources, 3 prompts) |
 | `/.well-known/api-catalog` | RFC 9727 Linkset | Automated API & MCP discovery catalog |
-| `/.well-known/agent-skills/index.json` | JSON | Agent Skills discovery manifest |
+| `/.well-known/agent-skills/index.json` | JSON (v0.2.0) | Agent Skills discovery manifest w/ SHA-256 `digest` + hosted `SKILL.md` |
+| `/.well-known/ard.json` · `/.well-known/ai-catalog.json` | ARD v0.91 JSON | Agentic Resource Discovery manifest (`Agentmap:` in `robots.txt`) |
+| `/.well-known/search` · `/auth.md` | Markdown / JSON | Direct Search for Agents & machine-readable agent auth guide |
 | `/.well-known/agent-card.json` | JSON | A2A-friendly discovery card & safety rules |
 | `/.well-known/security.txt` | RFC 9116 | Machine-readable security contact |
 | `/wire` · `/api/v1/wire` · `/wire.ndjson` | HTML / JSON / NDJSON | Corroborated developer news wire & incremental delta stream |

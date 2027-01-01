@@ -74,6 +74,8 @@ function buildLinkHeader(origin: string): string {
     `<${origin}/llms.txt>; rel="describedby"; type="text/plain"`,
     `<${origin}/.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"`,
     `<${origin}/.well-known/agent-skills/index.json>; rel="https://agentskills.io/rel/index"; type="application/json"`,
+    `<${origin}/.well-known/ard.json>; rel="ard"; type="application/json"`,
+    `<${origin}/.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/json"`,
     `<${origin}/openapi.json>; rel="service-desc"; type="application/openapi+json"`,
     `<${origin}/rss.xml>; rel="alternate"; type="application/rss+xml"`,
     `<${origin}/feed.json>; rel="alternate"; type="application/feed+json"`,
@@ -137,6 +139,9 @@ async function renderSeoHtmlResponse(c: Context<AppEnv>, meta: SeoPageMeta): Pro
     `<meta name="twitter:title" content="${escapeHtml(meta.title)}" />`,
     `<meta name="twitter:description" content="${escapeHtml(meta.description)}" />`,
     `<meta name="twitter:image" content="${escapeHtml(`${origin}/og-card.png`)}" />`,
+    `<meta name="agent:endpoint" content="${escapeHtml(`${origin}/.well-known/search?q={query}`)}" />`,
+    `<meta name="agent:method" content="GET" />`,
+    `<meta name="agent:documentation" content="${escapeHtml(`${origin}/llms.txt`)}" />`,
     `<script type="application/ld+json">${safeJsonLd(meta.jsonLd)}</script>`,
   ].join("\n");
 
@@ -297,6 +302,7 @@ seoRoutes.get("/robots.txt", (c) => {
     "",
     `Sitemap: ${origin}/sitemap.xml`,
     `Sitemap: ${origin}/sitemap-news.xml`,
+    `Agentmap: ${origin}/.well-known/ard.json`,
     "",
   ].join("\n");
   return c.text(txt, 200, {
@@ -708,7 +714,8 @@ seoRoutes.get("/.well-known/agent-card.json", (c) => {
         schemes: ["bearer", "oauth2"],
         bearer_prefix: API_KEY_PREFIX,
         oauth_discovery: `${identityOrigin}/.well-known/oauth-authorization-server`,
-        protected_resource: `${origin}/.well-known/oauth-protected-resource`,
+        protected_resource: `${origin}/.well-known/oauth-protected-resource/mcp`,
+        auth_md: `${origin}/auth.md`,
       },
       rules: {
         human_only_comments: true,

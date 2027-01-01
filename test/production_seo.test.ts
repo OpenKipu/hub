@@ -164,6 +164,8 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     expect(robotsTxt).toContain("Disallow: /security");
     expect(robotsTxt).toContain("Sitemap:");
     expect(robotsTxt).toContain("/sitemap-news.xml");
+    expect(robotsTxt).toContain("Agentmap: ");
+    expect(robotsTxt).toContain("/.well-known/ard.json");
 
     const secTxt = await SELF.fetch("http://localhost/.well-known/security.txt");
     expect(secTxt.status).toBe(200);
@@ -174,20 +176,66 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
 
     const agentSkillsRes = await SELF.fetch("http://localhost/.well-known/agent-skills/index.json");
     expect(agentSkillsRes.status).toBe(200);
-    const agentSkills = (await agentSkillsRes.json()) as { skills: Array<{ name: string; url: string }> };
+    const agentSkills = (await agentSkillsRes.json()) as {
+      $schema: string;
+      skills: Array<{ name: string; type: string; url: string; digest: string; sha256: string }>;
+    };
+    expect(agentSkills.$schema).toBe("https://schemas.agentskills.io/discovery/0.2.0/schema.json");
     expect(agentSkills.skills.length).toBeGreaterThanOrEqual(1);
-    expect(agentSkills.skills[0].url).toContain("/llms.txt");
+    expect(agentSkills.skills[0].type).toBe("skill-md");
+    expect(agentSkills.skills[0].digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    const skillMdRes = await SELF.fetch(`http://localhost${agentSkills.skills[0].url}`);
+    expect(skillMdRes.status).toBe(200);
+    const skillMdText = await skillMdRes.text();
+    const skillDigestBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(skillMdText));
+    const skillHex = Array.from(new Uint8Array(skillDigestBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    expect(agentSkills.skills[0].digest).toBe(`sha256:${skillHex}`);
+    expect(agentSkills.skills[0].sha256).toBe(skillHex);
 
     const mcpJsonRes = await SELF.fetch("http://localhost/.well-known/mcp.json");
     expect(mcpJsonRes.status).toBe(200);
     const mcpJson = (await mcpJsonRes.json()) as {
+      $schema: string;
       name: string;
+      supportedProtocolVersions: string[];
+      remotes: Array<{ type: string; url: string }>;
       transports: Array<{ type: string; url: string }>;
       tools?: unknown;
     };
+    expect(mcpJson.$schema).toContain("server-card.schema.json");
     expect(mcpJson.name).toBe("dev.openkipu/openkipu");
+    expect(mcpJson.supportedProtocolVersions.length).toBeGreaterThanOrEqual(1);
+    expect(mcpJson.remotes[0].type).toBe("streamable-http");
     expect(mcpJson.transports[0].type).toBe("streamable-http");
     expect(mcpJson.tools).toBeUndefined();
+
+    const mcpCardsRes = await SELF.fetch("http://localhost/.well-known/mcp/server-cards.json");
+    expect(mcpCardsRes.status).toBe(200);
+    const mcpCards = (await mcpCardsRes.json()) as { servers: Array<{ name: string }> };
+    expect(mcpCards.servers[0].name).toBe("dev.openkipu/openkipu");
+
+    const ardRes = await SELF.fetch("http://localhost/.well-known/ard.json");
+    expect(ardRes.status).toBe(200);
+    const ard = (await ardRes.json()) as { specVersion: string; entries: Array<{ identifier: string }> };
+    expect(ard.specVersion).toBe("0.91");
+    expect(ard.entries.length).toBeGreaterThanOrEqual(4);
+    expect((await SELF.fetch("http://localhost/.well-known/ai-catalog.json")).status).toBe(200);
+
+    const searchMdRes = await SELF.fetch("http://localhost/.well-known/search?q=openkipu");
+    expect(searchMdRes.status).toBe(200);
+    expect(searchMdRes.headers.get("content-type")).toContain("text/markdown");
+    const searchJsonRes = await SELF.fetch("http://localhost/.well-known/search?q=openkipu", {
+      headers: { Accept: "application/json" },
+    });
+    expect(searchJsonRes.status).toBe(200);
+    expect(searchJsonRes.headers.get("content-type")).toContain("application/json");
+
+    const authMdRes = await SELF.fetch("http://localhost/auth.md");
+    expect(authMdRes.status).toBe(200);
+    expect(authMdRes.headers.get("content-type")).toContain("text/markdown");
+
+    const wk404 = await SELF.fetch("http://localhost/.well-known/does-not-exist-test");
+    expect(wk404.status).toBe(404);
 
     const apiCatRes = await SELF.fetch("http://localhost/.well-known/api-catalog");
     expect(apiCatRes.status).toBe(200);
@@ -241,6 +289,7 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     expect(homeHtml).toContain('"@type":"WebSite"');
     expect(homeHtml).toContain('"@type":"Organization"');
     expect(homeHtml).toContain("/og-card.png");
+    expect(homeHtml).toContain('name="agent:endpoint"');
 
     const postHtmlRes = await SELF.fetch("http://localhost/p/openkipu-hub");
     expect(postHtmlRes.status).toBe(200);
@@ -291,6 +340,9 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
     const apexHomeHtml = await apexHomeRes.text();
     expect(apexHomeHtml).toContain("https://hub.openkipu.dev");
     expect(apexHomeHtml).toContain("https://papers.openkipu.dev");
+    expect(apexHomeHtml).toContain('name="agent:endpoint"');
+    const apexRobotsRes = await SELF.fetch("https://openkipu.dev/robots.txt");
+    expect(await apexRobotsRes.text()).toContain("Agentmap: https://openkipu.dev/.well-known/ard.json");
 
     const apexLlmsRes = await SELF.fetch("https://openkipu.dev/llms.txt");
     expect(apexLlmsRes.status).toBe(200);
@@ -330,7 +382,7 @@ describe("OpenKipu Hub Production Security & AI-First SEO/GEO", () => {
       "https://openkipu.dev/.well-known/oauth-authorization-server",
     );
     expect(apexMcpJson.authentication.protected_resource_metadata).toBe(
-      "https://hub.openkipu.dev/.well-known/oauth-protected-resource",
+      "https://hub.openkipu.dev/.well-known/oauth-protected-resource/mcp",
     );
 
     const hubHomeRes = await SELF.fetch("https://hub.openkipu.dev/");
